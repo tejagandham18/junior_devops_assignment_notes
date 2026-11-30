@@ -2015,3 +2015,446 @@ Developer pushes code to GitLab
 **End of November 27 progress notes.**
 
 **Next starting point:** Back up the five existing Kubernetes application resources before performing the actual Helm adoption.
+
+# Helm Adoption & Application Verification – Progress Report
+
+**Project:** Junior DevOps – Highly Available Three-Tier Application  
+**Date:** November 30, 2026  
+**Status:** Helm adoption completed successfully.
+
+---
+
+## 1. Objective
+
+The main objective of this phase was to integrate Helm into our existing Kubernetes application deployment.
+
+Previously, our frontend and backend Kubernetes resources were managed manually using `kubectl apply`.
+
+We converted the existing Kubernetes manifests into a Helm chart and today successfully transferred management of those existing resources to Helm without deleting or recreating the application.
+
+## 2. Started the Existing Minikube Cluster
+
+Resumed the project by starting the existing Minikube profile.
+
+Command:
+
+```bash
+minikube start -p devops-fresh
+```
+
+Verified the Kubernetes resources in the `junior-devops` namespace.
+
+```bash
+kubectl get deployments,services,hpa -n junior-devops
+```
+
+### Initial application status
+
+| Component | Configuration |
+|---|---|
+| Backend Deployment | 2 replicas |
+| Frontend Deployment | 2 replicas |
+| Backend Service | ClusterIP, port 5001 |
+| Frontend Service | NodePort, port 30080 |
+| Backend HPA | Minimum 2, maximum 4 |
+| PostgreSQL | CNPG cluster with 3 instances |
+
+## 3. Verified Application and Database Pods
+
+Executed:
+
+```bash
+kubectl get pods -n junior-devops -o wide
+```
+
+Verified the following:
+
+| Component | Pods | Status |
+|---|---:|---|
+| Backend | 2 | Running |
+| Frontend | 2 | Running |
+| PostgreSQL | 3 | Running |
+| **Total** | **7** | **All Ready** |
+
+All seven pods were running and ready.
+
+## 4. Backed Up Existing Kubernetes Resources
+
+Before transferring resource management to Helm, created configuration backups.
+
+Command:
+
+```bash
+mkdir -p backups/pre-helm
+```
+
+Backed up the following five resources:
+
+1. Backend Deployment
+2. Frontend Deployment
+3. Backend Service
+4. Frontend Service
+5. Backend HPA
+
+Backup commands:
+
+```bash
+kubectl get deployment junior-devops-backend \
+  -n junior-devops -o yaml \
+  > backups/pre-helm/backend-deployment.yaml
+
+kubectl get deployment junior-devops-frontend \
+  -n junior-devops -o yaml \
+  > backups/pre-helm/frontend-deployment.yaml
+
+kubectl get service junior-devops-backend \
+  -n junior-devops -o yaml \
+  > backups/pre-helm/backend-service.yaml
+
+kubectl get service junior-devops-frontend \
+  -n junior-devops -o yaml \
+  > backups/pre-helm/frontend-service.yaml
+
+kubectl get hpa junior-devops-backend-hpa \
+  -n junior-devops -o yaml \
+  > backups/pre-helm/backend-hpa.yaml
+```
+
+Verified backups:
+
+```bash
+ls -lh backups/pre-helm/
+```
+
+All five configuration backups were created successfully.
+
+## 5. Checked Existing Helm Ownership
+
+Before adoption, checked whether the existing Deployments already contained Helm ownership metadata.
+
+Backend Deployment:
+
+```bash
+kubectl get deployment junior-devops-backend -n junior-devops \
+  -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}{"\n"}'
+```
+
+Frontend Deployment:
+
+```bash
+kubectl get deployment junior-devops-frontend -n junior-devops \
+  -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}{"\n"}'
+```
+
+Both commands returned empty output.
+
+This confirmed that the Deployments were not previously managed by Helm.
+
+Also checked existing Helm releases:
+
+```bash
+helm list -n junior-devops
+```
+
+No existing Helm release was found.
+
+## 6. Actual Helm Resource Adoption
+
+Our installed Helm version supports the `--take-ownership` option.
+
+This option allows Helm to adopt existing Kubernetes resources even when they do not have Helm ownership metadata.
+
+Executed:
+
+```bash
+helm upgrade --install junior-devops \
+  helm/junior-devops-ha-app \
+  --namespace junior-devops \
+  --take-ownership
+```
+
+### Installation output
+
+```text
+Release "junior-devops" does not exist. Installing it now.
+
+NAME: junior-devops
+NAMESPACE: junior-devops
+STATUS: deployed
+REVISION: 1
+DESCRIPTION: Install complete
+```
+
+**Result: Successful.**
+
+Helm successfully created the release and adopted the five existing application resources.
+
+### Resources adopted by Helm
+
+| Resource | Name |
+|---|---|
+| Backend Deployment | junior-devops-backend |
+| Backend Service | junior-devops-backend |
+| Backend HPA | junior-devops-backend-hpa |
+| Frontend Deployment | junior-devops-frontend |
+| Frontend Service | junior-devops-frontend |
+
+The CNPG PostgreSQL cluster and its resources remain outside this Helm chart.
+
+## 7. Verified Helm Release
+
+Executed:
+
+```bash
+helm list -n junior-devops
+```
+
+Output:
+
+```text
+NAME            NAMESPACE       REVISION   STATUS
+junior-devops   junior-devops   1          deployed
+```
+
+Chart information:
+
+- Release name: `junior-devops`
+- Namespace: `junior-devops`
+- Chart: `junior-devops-ha-app-0.1.0`
+- Application version: `1.0.0`
+- Revision: `1`
+- Status: `deployed`
+
+## 8. Verified Kubernetes Resources After Adoption
+
+Executed:
+
+```bash
+kubectl get pods,deployments,services,hpa -n junior-devops
+```
+
+### Final resource status
+
+| Resource | Expected | Verified |
+|---|---:|---:|
+| Backend pods | 2 | 2 Running |
+| Frontend pods | 2 | 2 Running |
+| PostgreSQL pods | 3 | 3 Running |
+| Backend Deployment | 2/2 | 2/2 |
+| Frontend Deployment | 2/2 | 2/2 |
+| Backend HPA | 2–4 | 2 replicas |
+
+Service configuration remained unchanged:
+
+- Backend Service: ClusterIP, port 5001.
+- Frontend Service: NodePort, port 30080.
+
+The existing pods remained in place after Helm adoption; no Deployment rollout was triggered by this operation.
+
+## 9. Application Functionality Verification
+
+After Helm adoption, tested the frontend application.
+
+Used frontend port-forwarding:
+
+```bash
+kubectl port-forward service/junior-devops-frontend \
+  8082:80 -n junior-devops
+```
+
+Opened:
+
+```text
+http://127.0.0.1:8082
+```
+
+Verified that:
+
+- Todo application loaded successfully.
+- Existing Todo records were displayed.
+- Adding tasks worked.
+- Deleting tasks worked.
+
+### Backend API verification
+
+Initially, testing the backend through local port 5001 returned HTTP 500.
+
+However, both backend replicas were running and their logs showed successful requests from the frontend.
+
+After identifying that local port 5001 was already occupied, used an alternative local port.
+
+Started port-forwarding:
+
+```bash
+kubectl port-forward --address 127.0.0.1 \
+  service/junior-devops-backend 5002:5001 \
+  -n junior-devops
+```
+
+Tested:
+
+```bash
+curl -i http://127.0.0.1:5002/todos
+```
+
+### API response
+
+```text
+HTTP/1.1 200 OK
+Content-Type: application/json
+```
+
+The API successfully returned existing Todo records.
+
+Example response:
+
+```json
+{
+  "todos": [
+    {
+      "completed": false,
+      "id": 2,
+      "task": "Test PostgreSQL persistence"
+    },
+    {
+      "completed": false,
+      "id": 3,
+      "task": "learn Kubernetes"
+    },
+    {
+      "completed": false,
+      "id": 4,
+      "task": "learn docker"
+    },
+    {
+      "completed": false,
+      "id": 5,
+      "task": "CICD pipeline"
+    }
+  ]
+}
+```
+
+**Result:** Backend API successfully returned HTTP 200 using local port 5002.
+
+The original port 5001 issue was avoided using an alternative port. Its exact cause was not conclusively established.
+
+---
+
+## 10. What We Achieved
+
+The major achievement today was successfully transitioning from manually managed Kubernetes resources to Helm-managed application deployments.
+
+### Before Helm
+
+```text
+Kubernetes YAML files
+        |
+        v
+   kubectl apply
+        |
+        v
+Kubernetes Resources
+```
+
+### After Helm
+
+```text
+Chart.yaml
+     |
+     v
+ values.yaml
+     |
+     v
+  templates/
+     |
+     v
+    Helm
+     |
+     v
+Helm Release
+     |
+     v
+Kubernetes Resources
+```
+
+Helm now manages the five application resources through the release named `junior-devops`.
+
+This provides a foundation for automated deployments through GitLab CI/CD.
+
+## 11. Current Project Progress
+
+| Task | Status |
+|---|---|
+| Three-tier application | Completed |
+| Kubernetes Deployments and Services | Completed |
+| Backend HPA | Completed |
+| CNPG PostgreSQL cluster | Completed |
+| Database migration | Completed |
+| GitLab repository | Completed |
+| GitLab Runner setup | Completed |
+| Runner Kubernetes access | Completed |
+| Helm chart creation | Completed |
+| Helm lint validation | Passed |
+| Helm template validation | Passed |
+| Helm server-side dry run | Passed |
+| Helm resource adoption | Completed |
+| Application verification after adoption | Completed |
+| GitLab CI/CD pipeline | Pending |
+
+## 12. Next Steps – GitLab CI/CD Pipeline
+
+The next major phase is implementing the GitLab CI/CD pipeline.
+
+Planned workflow:
+
+```text
+Developer pushes code to GitLab
+              |
+              v
+       GitLab CI Pipeline
+              |
+              v
+         Lint and Test
+              |
+              v
+       Build Docker Images
+              |
+              v
+   Push Images to GitLab Registry
+              |
+              v
+      Use Commit SHA Tags
+              |
+              v
+       Helm Upgrade/Install
+              |
+              v
+      Kubernetes Deployment
+              |
+              v
+       Verify Application
+```
+
+### Planned CI/CD stages
+
+1. **Test:** Run application linting and tests.
+2. **Build:** Build backend and frontend Docker images.
+3. **Push:** Push images to GitLab Container Registry.
+4. **Deploy:** Deploy updated application using Helm.
+5. **Verify:** Check Kubernetes rollout and application health.
+
+Important requirements:
+
+- Use Git commit SHA for Docker image tags instead of `latest`.
+- Keep secrets outside Git and Docker images.
+- Use the existing self-hosted GitLab Runner.
+- Use the restricted Kubernetes ServiceAccount for deployment.
+- Keep the CNPG database independently managed.
+- Deploy application updates using Helm.
+
+---
+
+**End of November 30, 2026 progress report.**
+
+**Next starting point:** Begin GitLab CI/CD pipeline configuration and integrate GitLab Container Registry with the existing Helm chart.
