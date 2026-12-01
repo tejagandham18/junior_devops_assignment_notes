@@ -2458,3 +2458,212 @@ Important requirements:
 **End of November 30, 2026 progress report.**
 
 **Next starting point:** Begin GitLab CI/CD pipeline configuration and integrate GitLab Container Registry with the existing Helm chart.
+
+
+Junior DevOps HA Application --- Daily Progress Report
+Date: 1 December 2026
+Project: Junior DevOps HA Application
+Namespace: junior-devops
+1. Today's objective
+Integrate the application with GitLab Container Registry and verify that
+Kubernetes can deploy and run the frontend and backend using images
+stored in the private registry.
+2. Work completed
+2.1 Docker image build and tagging
+Built the frontend and backend Docker images locally.
+
+Created GitLab Registry tags:
+docker tag junior-devops-backend:local-test \
+  registry.gitlab.com/tejagandham18/junior-devops-ha-app/backend:local-test
+
+docker tag junior-devops-frontend:local-test \
+  registry.gitlab.com/tejagandham18/junior-devops-ha-app/frontend:local-test
+2.2 GitLab Container Registry authentication
+Created a GitLab Deploy Token with the following permissions:
+- read_registry
+- write_registry
+Authenticated Docker with GitLab:
+docker login registry.gitlab.com
+Result: Docker login succeeded.
+Security note: The Deploy Token is a credential. Do not commit it to
+Git, paste it into project documentation, or share it in screenshots.
+
+2.3 Pushed images to GitLab Container Registry
+Successfully pushed both images:
+docker push registry.gitlab.com/tejagandham18/junior-devops-ha-app/backend:local-test
+
+docker push registry.gitlab.com/tejagandham18/junior-devops-ha-app/frontend:local-test
+Registry image references:
+  Component                           Image
+  Backend                             registry.gitlab.com/tejagandham18/junior-devops-ha-app/backend:local-test
+Frontend                            registry.gitlab.com/tejagandham18/junior-devops-ha-app/frontend:local-test
+Both pushes completed successfully and returned image digests.
+2.4 Created Kubernetes registry pull Secret
+Checked for the Secret:
+kubectl get secret gitlab-registry -n junior-devops
+It did not exist, so created it using the Deploy Token credentials:
+kubectl create secret docker-registry gitlab-registry \
+  --docker-server=registry.gitlab.com \
+  --docker-username="$REGISTRY_USER" \
+  --docker-password="$REGISTRY_TOKEN" \
+  --docker-email="noreply@example.com" \
+  -n junior-devops
+The username and token were entered interactively and the shell
+variables were unset afterwards.
+
+Verified the Secret:
+kubectl get secret gitlab-registry -n junior-devops
+Result:
+- Name: gitlab-registry
+- Type: kubernetes.io/dockerconfigjson
+- Namespace: junior-devops
+This Secret allows Kubernetes to authenticate when pulling private
+images from GitLab Container Registry.
+2.5 Updated Helm values
+Updated:
+
+helm/junior-devops-ha-app/values.yaml
+
+Changed the backend and frontend image repositories to their GitLab
+Registry paths, set both tags to local-test, and changed the pull
+policy to IfNotPresent.
+
+The Helm values also reference the registry pull Secret:
+imagePullSecrets:
+  - name: gitlab-registry
+Preserved the existing database configuration, service settings, replica
+counts, and HPA settings.
+2.6 Validated the Helm chart
+Ran:
+helm lint helm/junior-devops-ha-app
+Result: 1 chart(s) linted, 0 chart(s) failed.
+
+Rendered the Kubernetes manifests without deploying:
+helm template junior-devops helm/junior-devops-ha-app \
+  --namespace junior-devops
+Verified in the rendered manifests:
+- Backend and frontend image references point to GitLab Container
+  Registry.
+- Both Deployments reference gitlab-registry.
+- imagePullPolicy is IfNotPresent.
+- Backend HPA minimum is 2 and maximum is 4.
+- Frontend replica count is 2.
+- Backend database settings still use todo-postgres-rw and the
+  existing todo-user-password Secret.
+2.7 Resolved Helm upgrade ownership conflict
+The first Helm upgrade reported conflicts because
+kubectl-client-side-apply previously managed the Deployment image and
+image pull policy fields.
+
+Resolved the conflict with:
+helm upgrade junior-devops helm/junior-devops-ha-app \
+  --namespace junior-devops \
+  --force-conflicts \
+  --wait \
+  --timeout 5m
+Result:
+- Release: junior-devops
+- Namespace: junior-devops
+- Status: deployed
+- Revision: 3
+- Description: Upgrade complete
+2.8 Verified Pods and Services
+Ran:
+kubectl get pods -n junior-devops -o wide
+Observed all seven Pods in Running state:
+
+  Component             Running Pods
+  Backend                          2
+Frontend                         2
+PostgreSQL / CNPG                3
+Total                    7
+
+The newly deployed frontend and backend Pods showed 1/1 Running and
+zero restarts at the time of verification.
+
+Checked Services:
+kubectl get svc -n junior-devops
+Confirmed the backend ClusterIP Service, frontend NodePort Service, and
+CNPG database services were present. The frontend NodePort is 30080;
+the backend Service port is 5001; the CNPG read-write Service is
+todo-postgres-rw.
+2.9 Tested the application
+Port 8080 was already serving Jenkins, so it was not reused.
+
+Started a port-forward on local port 8081:
+kubectl port-forward svc/junior-devops-frontend 8081:80 \
+  -n junior-devops
+Opened:
+
+http://localhost:8081
+
+Result: The TODO application opened successfully. TODO CRUD
+operations were tested and confirmed working.
+3. Final status
+  Area                                        Status
+  Backend Docker image built and tagged       Completed
+Frontend Docker image built and tagged      Completed
+Docker authenticated with GitLab Registry   Completed
+Backend image pushed to GitLab Registry     Completed
+Frontend image pushed to GitLab Registry    Completed
+Kubernetes registry pull Secret created     Completed
+Helm values updated for GitLab images       Completed
+Helm lint and template validation           Passed
+Helm upgrade using GitLab images            Completed
+Frontend and backend Pods verified          Passed
+Three CNPG Pods verified Running            Passed
+Frontend access verified                    Passed
+TODO CRUD testing                           Passed
+4. Important distinction: manual deployment vs automated CI/CD
+Today's work successfully tested this manual workflow:
+
+Local Docker build → GitLab Registry push → Kubernetes registry Secret
+→ Helm upgrade → application verification
+
+This is an important part of the CI/CD implementation, but it does
+not mean the complete automated GitLab CI/CD pipeline has been
+executed.
+
+The .gitlab-ci.yml configuration exists, but GitLab.com account
+verification is currently blocking pipeline execution. The GitLab
+pipeline has therefore not yet been proven end-to-end.
+
+The images pushed today use the temporary test tag local-test. The
+intended pipeline will use commit-specific image tags such as
+$CI_COMMIT_SHORT_SHA.
+5. Pending work
+1. Resolve the GitLab.com account-verification restriction or choose an
+   acceptable alternative CI execution route.
+2. Complete and validate the automated build, test, and push jobs.
+3. Complete the automated Helm deployment job.
+4. Test the full commit → pipeline → build → push → deploy workflow.
+5. Verify CNPG automatic failover; a controlled switchover was tested
+   previously, but automatic failover is still pending verification.
+6. Complete remaining Week 2 documentation and evidence.
+6. Important notes for the next session
+- Project directory: ~/junior-devops-ha-app
+- Kubernetes context/profile: devops-fresh
+- Kubernetes namespace: junior-devops
+- Helm release: junior-devops
+- Helm chart: helm/junior-devops-ha-app
+- GitLab project: tejagandham18/junior-devops-ha-app
+- GitLab Registry host: registry.gitlab.com
+- Registry pull Secret: gitlab-registry
+- Frontend test URL while port-forward is running:
+  http://localhost:8081
+The kubectl port-forward process must remain running in its terminal
+while using that local URL. Stop it with Ctrl+C when finished.
+
+The Kubernetes deployer ServiceAccount kubeconfig uses a time-limited
+token (previously generated for 24 hours). Check or refresh that token
+before a future CI deployment if it has expired.
+
+Do not commit .env, registry tokens, kubeconfig files, database
+backups, or other secrets.
+7. Today's achievement
+Successfully deployed and tested the TODO application using private
+Docker images stored in GitLab Container Registry, with Helm managing
+the Kubernetes deployment.
+
+The application and database Pods were healthy at the end of today's
+session, and CRUD testing passed.
