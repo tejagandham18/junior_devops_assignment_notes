@@ -2667,3 +2667,410 @@ the Kubernetes deployment.
 
 The application and database Pods were healthy at the end of today's
 session, and CRUD testing passed.
+
+
+
+# DevOps Project – Daily Progress Report
+
+**Date:** December 2, 2026  
+**Project:** Junior DevOps – Highly Available Three-Tier Application on Kubernetes  
+**Focus:** GitHub Integration and GitHub Actions Self-Hosted Runner Setup
+
+---
+
+## 1. Today's Objectives
+
+The main objective was to configure GitHub as our source-code repository and set up GitHub Actions as an alternative CI/CD automation platform.
+
+We selected GitHub Actions because GitLab CI pipeline execution was blocked by GitLab account verification requirements.
+
+We decided to retain GitLab Container Registry for storing Docker images and use GitHub Actions for pipeline orchestration.
+
+---
+
+## 2. GitHub Repository Creation
+
+Created a new private GitHub repository:
+
+**Repository:** `junior-devops-ha-app`
+
+**URL:** https://github.com/tejagandham18/junior-devops-ha-app
+
+- Repository visibility: Private
+- Default branch: `main`
+- GitLab repository was preserved.
+- GitHub was added as a second Git remote.
+
+### Configured Git Remotes
+
+```bash
+git remote add github git@github.com:tejagandham18/junior-devops-ha-app.git
+```
+
+Verified using:
+
+```bash
+git remote -v
+```
+
+Configured remotes:
+
+- `gitlab` – Existing GitLab repository.
+- `github` – New GitHub repository.
+
+Both repositories can be accessed from the same local project.
+
+---
+
+## 3. SSH Authentication Configuration
+
+Initially encountered:
+
+```text
+git@github.com: Permission denied (publickey).
+```
+
+The existing SSH key was configured for GitLab but was not automatically selected for GitHub.
+
+Inspected existing SSH files:
+
+```bash
+ls -la ~/.ssh
+```
+
+Reused the existing SSH key:
+
+- `gitlab_key`
+- `gitlab_key.pub`
+
+Added the public key to GitHub SSH Keys settings.
+
+Configured SSH using:
+
+```sshconfig
+Host github.com
+    HostName github.com
+    User git
+    IdentityFile ~/.ssh/gitlab_key
+    IdentitiesOnly yes
+```
+
+Set permissions:
+
+```bash
+chmod 600 ~/.ssh/config
+```
+
+Verified GitHub authentication successfully.
+
+```bash
+ssh -T git@github.com
+```
+
+Also verified repository access:
+
+```bash
+git ls-remote github
+```
+
+**Result:** GitHub SSH authentication successful.
+
+---
+
+## 4. Project Files Prepared and Pushed to GitHub
+
+Inspected untracked project files and identified 11 configuration files that needed to be added.
+
+### Files Added
+
+**Docker and CI configuration:**
+- `.dockerignore`
+- `.gitlab-ci.yml`
+
+**Helm charts:**
+- `helm/junior-devops-ha-app/Chart.yaml`
+- `helm/junior-devops-ha-app/templates/backend-deployment.yaml`
+- `helm/junior-devops-ha-app/templates/backend-hpa.yaml`
+- `helm/junior-devops-ha-app/templates/backend-service.yaml`
+- `helm/junior-devops-ha-app/templates/frontend-deployment.yaml`
+- `helm/junior-devops-ha-app/templates/frontend-service.yaml`
+- `helm/junior-devops-ha-app/values.yaml`
+
+**Kubernetes RBAC:**
+- `k8s/gitlab-deployer-role.yaml`
+- `k8s/gitlab-deployer-rolebinding.yaml`
+
+### Security Check
+
+Checked the configuration files for common credential patterns.
+
+The only match was:
+
+```yaml
+existingSecret: todo-user-password
+```
+
+This is a Kubernetes Secret reference, not an actual password.
+
+No actual credentials were identified by this check.
+
+### Formatting Correction
+
+Encountered Windows-style CRLF line endings in two Kubernetes YAML files.
+
+Corrected them using:
+
+```bash
+sed -i 's/\r$//' k8s/gitlab-deployer-role.yaml k8s/gitlab-deployer-rolebinding.yaml
+```
+
+Verified formatting:
+
+```bash
+git --no-pager diff --cached --check
+```
+
+**Result:** Formatting check passed.
+
+### Git Commit
+
+Created the commit:
+
+```bash
+git commit -m "Add Helm charts and CI/CD configuration"
+```
+
+Commit details:
+
+- Commit ID: `9a1853d`
+- 11 files changed
+- 290 insertions
+
+Pushed the project to GitHub:
+
+```bash
+git push -u github main
+```
+
+**Result:** Successfully pushed the project to GitHub.
+
+---
+
+## 5. GitHub Actions Self-Hosted Runner Setup
+
+### Why a Self-Hosted Runner?
+
+Our Kubernetes cluster is running locally through Minikube in WSL Ubuntu.
+
+A self-hosted runner allows GitHub Actions to execute pipeline jobs directly inside our existing WSL environment.
+
+This allows the pipeline to access our existing tools:
+
+- Docker
+- Git
+- kubectl
+- Helm
+- Minikube Kubernetes cluster
+
+### Runner Installation
+
+Navigated to:
+
+GitHub Repository → Settings → Actions → Runners → New self-hosted runner.
+
+Selected:
+
+- Operating System: Linux
+- Architecture: x64
+
+Created a separate runner directory:
+
+```bash
+mkdir actions-runner && cd actions-runner
+```
+
+Downloaded GitHub Actions Runner version `2.338.2`.
+
+Verified the SHA-256 checksum:
+
+```text
+actions-runner-linux-x64-2.338.2.tar.gz: OK
+```
+
+Extracted the package:
+
+```bash
+tar xzf ./actions-runner-linux-x64-2.338.2.tar.gz
+```
+
+### Runner Registration
+
+Successfully connected the runner to the GitHub repository.
+
+Runner configuration:
+
+| Configuration | Value |
+|---|---|
+| Runner name | wsl-ubuntu-devops |
+| Runner group | Default |
+| Operating system | Linux |
+| Architecture | X64 |
+| Labels | self-hosted, Linux, X64 |
+| Work folder | _work |
+
+### Starting the Runner
+
+Started the runner using:
+
+```bash
+./run.sh
+```
+
+Received:
+
+```text
+Connected to GitHub
+
+Current runner version: '2.338.2'
+
+Listening for Jobs
+```
+
+Verified the runner in:
+
+GitHub Repository → Settings → Actions → Runners.
+
+**Result:** Runner successfully registered and displayed as Idle/Online.
+
+---
+
+## 6. Current Architecture
+
+Our planned CI/CD architecture:
+
+1. Developer pushes code to GitHub.
+2. GitHub Actions detects the push event.
+3. GitHub Actions assigns jobs to our self-hosted WSL runner.
+4. Runner validates the application.
+5. Docker builds backend and frontend images.
+6. Images are pushed to GitLab Container Registry.
+7. Helm deploys the updated application to Minikube.
+8. Kubernetes runs the updated three-tier application.
+
+### Technology Responsibilities
+
+| Technology | Responsibility |
+|---|---|
+| GitHub | Source-code repository |
+| GitHub Actions | CI/CD orchestration |
+| Self-hosted Runner | Executes pipeline jobs |
+| Docker | Builds container images |
+| GitLab Container Registry | Stores Docker images |
+| Helm | Manages Kubernetes deployments |
+| Kubernetes | Runs the application |
+| CNPG | Manages PostgreSQL cluster |
+
+---
+
+## 7. Current Progress
+
+| Task | Status |
+|---|---|
+| GitHub repository creation | Completed |
+| GitHub remote configuration | Completed |
+| SSH authentication | Completed |
+| Project push to GitHub | Completed |
+| Helm and Kubernetes files pushed | Completed |
+| GitHub Actions runner installation | Completed |
+| Runner registration | Completed |
+| Runner online verification | Completed |
+| First GitHub Actions workflow | Pending |
+| Docker build automation | Pending |
+| Registry push automation | Pending |
+| Kubernetes deployment automation | Pending |
+
+---
+
+## 8. Next Session – December 3, 2026
+
+We stopped at Step 21.
+
+### Step 21: Create the First GitHub Actions Workflow
+
+Create the workflow directory:
+
+```bash
+cd ~/junior-devops-ha-app
+mkdir -p .github/workflows
+```
+
+Create the workflow file:
+
+```bash
+nano .github/workflows/ci-cd.yml
+```
+
+### Planned Workflow Development
+
+**Stage 1 – Environment Verification**
+- Verify Python.
+- Verify Git.
+- Verify Docker.
+- Verify kubectl.
+- Verify Helm.
+- Confirm that the self-hosted runner can execute jobs.
+
+**Stage 2 – Continuous Integration**
+- Validate backend Python code.
+- Run application tests.
+
+**Stage 3 – Docker Image Build**
+- Build backend Docker image.
+- Build frontend Docker image.
+- Tag images using Git commit SHA.
+
+**Stage 4 – Container Registry**
+- Configure GitHub Actions Secrets.
+- Authenticate with GitLab Container Registry.
+- Push backend and frontend images.
+
+**Stage 5 – Continuous Deployment**
+- Configure Kubernetes access securely.
+- Deploy using Helm.
+- Verify Kubernetes rollout.
+- Verify application functionality.
+
+---
+
+## 9. Runner Shutdown and Restart
+
+The runner is currently running interactively through `./run.sh`.
+
+To stop it safely at the end of the session:
+
+```text
+Ctrl + C
+```
+
+This stops the runner process without unregistering or deleting it.
+
+To restart it during the next session:
+
+```bash
+cd ~/junior-devops-ha-app/actions-runner
+./run.sh
+```
+
+Keep the runner terminal open while executing GitHub Actions workflows.
+
+---
+
+## 10. Final Summary
+
+Successfully connected our existing DevOps project to GitHub while preserving the original GitLab repository.
+
+Configured SSH authentication, pushed the required Helm and Kubernetes configuration files, installed GitHub Actions Runner in WSL Ubuntu, and verified that the runner is online.
+
+**Today's major achievement:** GitHub Actions self-hosted runner is ready to execute jobs.
+
+**Remaining objective:** Build and test the complete automated CI/CD pipeline using GitHub Actions, Docker, GitLab Container Registry, Helm and Kubernetes.
