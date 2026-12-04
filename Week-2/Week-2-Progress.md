@@ -3074,3 +3074,383 @@ Configured SSH authentication, pushed the required Helm and Kubernetes configura
 **Today's major achievement:** GitHub Actions self-hosted runner is ready to execute jobs.
 
 **Remaining objective:** Build and test the complete automated CI/CD pipeline using GitHub Actions, Docker, GitLab Container Registry, Helm and Kubernetes.
+
+
+# Junior DevOps HA Application – Project Progress Report
+
+**Project:** Highly Available Three-Tier Application on Kubernetes  
+**Progress Updated:** December 4, 2026  
+**Status:** Core Infrastructure and CI/CD Completed – Final Phase In Progress
+
+---
+
+## 1. Project Overview
+
+The objective of this project is to design and deploy a highly available three-tier application using Docker, Kubernetes, CloudNativePG, GitHub Actions, GitLab Container Registry, Helm, Prometheus and Grafana.
+
+The application consists of:
+
+- **Frontend:** User interface served through Nginx.
+- **Backend:** Flask REST API.
+- **Database:** PostgreSQL managed using CloudNativePG (CNPG).
+
+The project focuses on containerization, Kubernetes orchestration, database high availability, automated CI/CD, monitoring, autoscaling and failure recovery.
+
+---
+
+## 2. Technologies Used
+
+| Category | Technology |
+|---|---|
+| Programming Language | Python |
+| Backend | Flask |
+| Frontend | HTML, CSS, JavaScript |
+| Database | PostgreSQL |
+| Containerization | Docker |
+| Container Orchestration | Kubernetes |
+| Local Kubernetes | Minikube |
+| Database High Availability | CloudNativePG |
+| Package Management | Helm |
+| Source Code Management | Git and GitHub |
+| CI/CD | GitHub Actions |
+| Container Registry | GitLab Container Registry |
+| Autoscaling | Kubernetes HPA |
+| Metrics | Kubernetes Metrics Server |
+| Monitoring | Prometheus and Grafana (Pending) |
+| Load Testing | k6 (Pending) |
+
+---
+
+## 3. Work Completed
+
+### 3.1 Three-Tier Application
+
+- Developed the frontend using HTML, CSS and JavaScript.
+- Developed REST APIs using Python Flask.
+- Integrated the backend with PostgreSQL.
+- Implemented Todo CRUD operations:
+  - Create Todo
+  - Read Todos
+  - Update Todo
+  - Delete Todo
+- Implemented application health endpoints.
+- Verified frontend and backend communication.
+- Verified application functionality through the Kubernetes deployment.
+
+### 3.2 Docker Containerization
+
+- Created a backend Dockerfile.
+- Created a frontend Dockerfile.
+- Built Docker images for both application components.
+- Verified Docker image builds.
+- Configured `.dockerignore` to exclude unnecessary files and sensitive information from build contexts.
+
+### 3.3 Kubernetes Deployment
+
+- Created and configured the Minikube Kubernetes environment.
+- Deployed frontend and backend workloads.
+- Configured Kubernetes Services.
+- Configured application environment variables.
+- Configured Kubernetes Secrets for database credentials.
+- Deployed the application using Helm.
+- Configured two backend replicas and two frontend replicas.
+- Verified application availability and CRUD operations.
+
+### 3.4 PostgreSQL High Availability Using CloudNativePG
+
+- Installed the CloudNativePG operator.
+- Created a PostgreSQL cluster named `todo-postgres`.
+- Configured three PostgreSQL instances.
+- Configured persistent volume claims.
+- Created the database and application database role.
+- Migrated the existing PostgreSQL database into CNPG.
+- Restored the database backup.
+- Verified the restored Todo records through the backend API.
+- Configured read-write, read-only and read services.
+- Performed a controlled primary switchover.
+- Verified that the application continued working after the controlled switchover.
+
+**Important:** Unexpected primary failure and automatic failover testing are still pending.
+
+### 3.5 Horizontal Pod Autoscaling
+
+- Enabled Kubernetes Metrics Server.
+- Configured Horizontal Pod Autoscaling for the backend.
+- Configured minimum replicas: 2.
+- Configured maximum replicas: 4.
+- Configured CPU utilization target: 50%.
+- Previously generated application load and observed backend scaling from two to four replicas.
+- Verified that the replicas scaled back down after load reduced.
+
+### 3.6 GitHub Actions CI/CD Pipeline
+
+Implemented an automated CI/CD pipeline using a self-hosted GitHub Actions runner on WSL Ubuntu.
+
+The pipeline currently performs four major jobs:
+
+1. **Backend Tests**
+   - Installs Python dependencies.
+   - Checks Python compilation.
+   - Executes automated unit tests.
+
+2. **Docker Build and Push**
+   - Builds backend Docker images.
+   - Builds frontend Docker images.
+   - Tags images using the Git commit SHA.
+   - Pushes images to GitLab Container Registry.
+
+3. **Environment Verification**
+   - Checks Python, Git and Docker.
+   - Verifies kubectl connectivity.
+   - Verifies Helm installation.
+   - Checks Kubernetes nodes.
+   - Checks the Helm release.
+
+4. **Automated Kubernetes Deployment**
+   - Uses Helm to deploy the newly built images.
+   - Updates backend and frontend image tags.
+   - Waits for Helm deployment completion.
+   - Verifies backend and frontend rollouts.
+   - Displays application pod status.
+
+### 3.7 Automated Backend Testing
+
+Created the test suite in `tests/test_app.py`.
+
+Implemented 10 automated tests covering:
+
+- Home endpoint.
+- Health endpoint.
+- Database connection failure.
+- Get all Todos.
+- Create Todo.
+- Reject empty Todo.
+- Update Todo.
+- Update nonexistent Todo.
+- Delete Todo.
+- Delete nonexistent Todo.
+
+All 10 tests passed locally and in GitHub Actions.
+
+**Note:** Database interactions in these unit tests are mocked. They validate backend response handling and application logic, not actual PostgreSQL persistence.
+
+### 3.8 GitLab Container Registry
+
+Configured GitLab Container Registry for storing application images.
+
+Configured GitHub repository secrets:
+
+- `REGISTRY_USER`
+- `REGISTRY_PASSWORD`
+
+Successfully pushed backend and frontend images using commit-specific tags.
+
+Verified that both image repositories contain the expected tags.
+
+---
+
+## 4. Current Kubernetes Deployment Status
+
+**Namespace:** `junior-devops`
+
+Latest verified pod status:
+
+| Component | Replicas | Ready |
+|---|---:|---:|
+| Backend | 2 | 2/2 |
+| Frontend | 2 | 2/2 |
+| PostgreSQL | 3 | 3/3 |
+| **Total** | **7** | **7/7** |
+
+All seven pods were Running and Ready during the latest verification.
+
+### Latest deployed images
+
+**Backend:**
+`registry.gitlab.com/tejagandham18/junior-devops-ha-app/backend:1c1909c`
+
+**Frontend:**
+`registry.gitlab.com/tejagandham18/junior-devops-ha-app/frontend:1c1909c`
+
+Both deployments were verified using:
+
+```bash
+kubectl get deployments -n junior-devops -o wide
+```
+
+The image tags were also verified using:
+
+```bash
+kubectl get deployments -n junior-devops \
+  -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{range .spec.template.spec.containers[*]}{"  "}{.image}{"\n"}{end}{end}'
+```
+
+---
+
+## 5. Latest CI/CD Pipeline Result
+
+**GitHub Actions:** Successful
+
+**Latest deployment commit:** `1c1909c`
+
+All four pipeline jobs completed successfully:
+
+| Pipeline Job | Result |
+|---|---|
+| Run Backend Tests | Passed |
+| Build and Push Docker Images | Passed |
+| Verify WSL Runner and Kubernetes | Passed |
+| Deploy Application to Kubernetes | Passed |
+
+The pipeline now supports the following automated workflow:
+
+```text
+Developer Pushes Code
+         |
+         v
+   GitHub Repository
+         |
+         v
+  Backend Unit Tests
+         |
+         v
+   Docker Image Build
+         |
+         v
+ GitLab Container Registry
+         |
+         v
+ Environment Verification
+         |
+         v
+   Helm Deployment
+         |
+         v
+ Kubernetes Rollout Checks
+         |
+         v
+ Application Deployed
+```
+
+---
+
+## 6. Remaining Work
+
+The following five major work areas remain before final project completion.
+
+### 6.1 Database Automatic Failover Testing
+
+- Identify the current PostgreSQL primary.
+- Verify the current CNPG cluster health.
+- Simulate an unexpected primary failure safely.
+- Observe automatic replica promotion.
+- Verify the new primary.
+- Verify backend database connectivity after failover.
+- Document failover observations and recovery results.
+
+### 6.2 Prometheus and Grafana Monitoring
+
+- Install and configure Prometheus.
+- Configure Kubernetes metrics collection.
+- Install Grafana.
+- Connect Grafana to Prometheus.
+- Create dashboards for:
+  - CPU utilization.
+  - Memory utilization.
+  - Pod status.
+  - Backend replicas.
+  - HPA activity.
+  - Application health.
+
+### 6.3 k6 Load Testing
+
+- Install and configure k6.
+- Create load-testing scripts.
+- Generate traffic against application endpoints.
+- Measure response times.
+- Measure request success and failure rates.
+- Observe backend HPA scaling.
+- Record load-testing results.
+
+### 6.4 Failure and Resilience Testing
+
+- Test backend pod failure and recovery.
+- Verify application availability during rolling updates.
+- Observe load distribution across backend replicas.
+- Test database recovery.
+- Evaluate node-drain behaviour where supported by the cluster topology.
+- Record test results.
+
+### 6.5 Documentation and Final Demonstration
+
+- Prepare the final README.
+- Create the project architecture diagram.
+- Document installation and deployment steps.
+- Document CI/CD workflow.
+- Capture GitHub Actions evidence.
+- Capture Kubernetes deployment evidence.
+- Include database failover and load-testing results.
+- Prepare project demonstration steps.
+- Review all assignment acceptance criteria.
+
+---
+
+## 7. Seven-Day Completion Plan
+
+| Day | Planned Activity |
+|---|---|
+| Day 1 | CNPG automatic failover testing |
+| Day 2 | Prometheus installation and configuration |
+| Day 3 | Grafana setup and dashboards |
+| Day 4 | k6 load testing and HPA verification |
+| Day 5 | Failure and resilience testing |
+| Day 6 | README, architecture diagram and screenshots |
+| Day 7 | Final verification and project demonstration |
+
+An additional buffer day may be required for troubleshooting.
+
+---
+
+## 8. Important Infrastructure Considerations
+
+- Existing Minikube profile: `devops-fresh`.
+- Kubernetes namespace: `junior-devops`.
+- CNPG cluster: `todo-postgres`.
+- Existing database data and PVCs must be preserved.
+- Existing Docker containers and unrelated projects must not be disturbed.
+- The current Minikube environment uses a single Kubernetes node.
+- Three PostgreSQL instances provide database-level redundancy, but the single-node Kubernetes environment does not provide node-level high availability.
+- Database automatic failover must be tested separately from the controlled switchover already completed.
+
+---
+
+## 9. Current Project Status
+
+**Completed:**
+- Three-tier application.
+- Docker containerization.
+- Kubernetes deployment.
+- CNPG PostgreSQL cluster configuration.
+- Database migration.
+- Controlled database switchover.
+- Backend HPA configuration and earlier scaling test.
+- Automated backend unit tests.
+- GitHub Actions CI/CD.
+- GitLab Container Registry integration.
+- Automated Helm deployment.
+- Successful deployment verification.
+
+**Pending:**
+- Unexpected database failure and automatic failover.
+- Prometheus and Grafana.
+- Formal k6 load testing.
+- Remaining resilience tests.
+- Final documentation and demonstration.
+
+### Final Summary
+
+The core three-tier application, Kubernetes deployment, PostgreSQL cluster configuration and automated CI/CD pipeline have been implemented successfully.
+
+The project is now entering its final phase, focusing on database failover validation, monitoring, performance testing, resilience and documentation.
+
+**Last Progress Update:** December 4, 2026.
