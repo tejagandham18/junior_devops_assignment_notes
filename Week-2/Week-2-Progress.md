@@ -3560,3 +3560,162 @@ The following assignment work remains:
 5. Complete final documentation, architecture details, and acceptance checks.
 6. Final Outcome
 On December 5, 2026, the Minikube environment was recovered, the three-instance CloudNativePG cluster was verified, and an automatic PostgreSQL primary failover was successfully exercised. The cluster returned to a healthy state, and all four existing TODO records remained accessible through the backend API.
+
+Prometheus Monitoring Setup – December 5, 2026
+1. Objective
+Install Prometheus monitoring in the existing Minikube Kubernetes environment for the Junior DevOps project. The installation uses a separate monitoring namespace and Helm release so that the application and PostgreSQL releases remain separate.
+2. Environment and pre-installation checks
+- Minikube profile/context: devops-fresh
+- Application namespace: junior-devops
+- Monitoring namespace: monitoring
+- Project directory: ~/junior-devops-ha-app
+Checked existing Helm releases:
+helm list -A
+Existing releases were devops-dashboard in default, ecommerce-app in default, and junior-devops in junior-devops.
+
+Checked for existing monitoring pods:
+kubectl get pods -A | grep -Ei 'prometheus|grafana|alertmanager|kube-state'
+No matching pods were returned.
+3. Inspected the Prometheus chart
+Used Prometheus Community Helm chart version 31.0.2.
+
+Downloaded its default values:
+helm show values oci://ghcr.io/prometheus-community/charts/prometheus --version 31.0.2 > /tmp/prometheus-default-values.yaml
+Inspected component settings:
+grep -n -A 12 -E '^(alertmanager:|server:|kube-state-metrics:|prometheus-node-exporter:|prometheus-pushgateway:)' /tmp/prometheus-default-values.yaml
+Inspected resource, persistence and retention settings:
+grep -n -A 15 -B 3 -E 'resources:|persistentVolume:|retention:' /tmp/prometheus-default-values.yaml | head -100
+sed -n '537,610p' /tmp/prometheus-default-values.yaml
+The chart defaults included Alertmanager, kube-state-metrics, Node Exporter and Pushgateway. The Prometheus PVC default was 8Gi, and the default retention period was 15 days.
+4. Created the custom Prometheus values file
+Created the configuration directory and file:
+mkdir -p monitoring
+nano monitoring/prometheus-values.yaml
+Contents of monitoring/prometheus-values.yaml:
+# Lightweight Prometheus configuration for Minikube
+
+alertmanager:
+  enabled: false
+
+prometheus-pushgateway:
+  enabled: false
+
+kube-state-metrics:
+  enabled: true
+
+prometheus-node-exporter:
+  enabled: true
+
+server:
+  retention: "3d"
+  retentionSize: "1GB"
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+  persistentVolume:
+    enabled: true
+    accessModes:
+      - ReadWriteOnce
+    size: 2Gi
+    storageClass: standard
+Configuration summary:
+Setting	Value
+Prometheus server	Enabled
+Alertmanager	Disabled
+Pushgateway	Disabled
+kube-state-metrics	Enabled
+Node Exporter	Enabled
+CPU request / limit	100m / 500m
+Memory request / limit	256Mi / 512Mi
+Retention	3 days, maximum 1GB
+Persistent storage	Enabled, 2Gi
+Storage class	standard
+Access mode	ReadWriteOnce
+
+
+The resource requests and limits above configure the Prometheus server. They are not limits for every subchart component.
+5. Validated the Helm templates
+Rendered the manifests locally without installing:
+helm template prometheus oci://ghcr.io/prometheus-community/charts/prometheus \
+  --version 31.0.2 \
+  --namespace monitoring \
+  -f monitoring/prometheus-values.yaml \
+  > /tmp/prometheus-rendered.yaml
+Counted the generated Kubernetes resource kinds:
+grep '^kind:' /tmp/prometheus-rendered.yaml | sort | uniq -c
+Observed:
+2 kind: ClusterRole
+2 kind: ClusterRoleBinding
+1 kind: ConfigMap
+1 kind: DaemonSet
+2 kind: Deployment
+1 kind: PersistentVolumeClaim
+3 kind: Service
+3 kind: ServiceAccount
+6. Installed Prometheus
+Created the monitoring namespace:
+kubectl create namespace monitoring
+Installed the chart:
+helm upgrade --install prometheus \
+  oci://ghcr.io/prometheus-community/charts/prometheus \
+  --version 31.0.2 \
+  --namespace monitoring \
+  -f monitoring/prometheus-values.yaml \
+  --wait \
+  --timeout 5m
+Observed Helm result:
+Release "prometheus" does not exist. Installing it now.
+NAME: prometheus
+NAMESPACE: monitoring
+STATUS: deployed
+REVISION: 1
+DESCRIPTION: Install complete
+Prometheus service DNS name inside the cluster:
+prometheus-server.monitoring.svc.cluster.local
+7. Verified pods and persistent storage
+Checked monitoring pods:
+kubectl get pods -n monitoring
+Observed:
+NAME                                            READY   STATUS
+prometheus-kube-state-metrics-67dff9b54-xjlcx   1/1     Running
+prometheus-prometheus-node-exporter-z8mqn       1/1     Running
+prometheus-server-5b799b5786-xhpd5              2/2     Running
+Checked persistent volume claims:
+kubectl get pvc -n monitoring
+Observed:
+NAME                STATUS   CAPACITY   ACCESS MODES   STORAGECLASS
+prometheus-server   Bound    2Gi        RWO            standard
+Result: Prometheus server, kube-state-metrics and Node Exporter pods were Running. The Prometheus server PVC was Bound with 2Gi capacity.
+8. Current stopping point
+Prometheus is installed, and its pods and persistent storage have been verified.
+
+The Prometheus dashboard has not yet been opened, and metrics queries have not yet been executed. Therefore, installation and pod health are verified, but successful metric scraping is not yet confirmed.
+
+To resume, run:
+kubectl port-forward svc/prometheus-server 9090:80 -n monitoring
+Keep that terminal open, then open:
+http://localhost:9090
+In the Prometheus expression browser, execute:
+up
+A value of 1 for a target indicates that Prometheus is successfully scraping that target.
+
+Then execute:
+kube_pod_info
+This should return Kubernetes pod information if those metrics are being collected.
+9. Next tasks
+1. Open the Prometheus dashboard at http://localhost:9090.
+2. Run up and inspect scrape target results.
+3. Run kube_pod_info to verify Kubernetes pod metrics.
+4. Install/configure Grafana and connect it to Prometheus.
+5. Build dashboards for Kubernetes workloads, backend CPU/memory and PostgreSQL health.
+6. Use the dashboards during load testing and HPA verification.
+10. Final outcome
+On December 5, 2026, Prometheus Community chart version 31.0.2 was installed successfully in the dedicated monitoring namespace. The Prometheus server, kube-state-metrics and Node Exporter pods were verified as Running, and the Prometheus 2Gi persistent volume claim was verified as Bound.
+
+Resume next time by opening the Prometheus dashboard and validating metrics. Do not repeat the installation unless later checks show it is necessary.
