@@ -3454,3 +3454,109 @@ The core three-tier application, Kubernetes deployment, PostgreSQL cluster confi
 The project is now entering its final phase, focusing on database failover validation, monitoring, performance testing, resilience and documentation.
 
 **Last Progress Update:** December 4, 2026.
+
+DevOps Project Daily Progress – December 5, 2026
+1. Work Completed Today
+Today, we recovered the Kubernetes environment after a Minikube node reboot, verified the PostgreSQL cluster and application data, and successfully tested CloudNativePG automatic primary failover.
+1.1 Recovered the Minikube Environment
+Started the existing Minikube profile:
+minikube start -p devops-fresh
+Verified that the Kubernetes node was ready:
+kubectl get nodes
+The node devops-fresh returned to the Ready state.
+
+We inspected Kubernetes events and found a node reboot event. The reboot caused Kubernetes workloads, including the backend, frontend, CloudNativePG operator, and PostgreSQL pods, to restart.
+
+Result: The existing Minikube environment recovered. No database PVCs or application data were deleted.
+1.2 Verified the CloudNativePG Cluster
+Checked the PostgreSQL cluster:
+kubectl get cluster todo-postgres -n junior-devops
+The cluster reported:
+- PostgreSQL instances configured: 3
+- Ready instances: 3
+- Cluster status: Cluster in healthy state
+- Primary instance at the time: todo-postgres-2
+This confirmed that all three PostgreSQL instances were ready before the failover test.
+1.3 Verified Existing Application Data Before Failover
+Forwarded the backend service port:
+kubectl port-forward svc/junior-devops-backend 5001:5001 -n junior-devops
+In another terminal, requested the TODO records:
+curl http://localhost:5001/todos
+The backend returned these existing records:
+ID	Task	Completed
+2	Test PostgreSQL persistence	No
+3	learn Kubernetes	No
+4	learn docker	No
+5	CICD pipeline	No
+
+
+Result: The backend could read all four existing records from PostgreSQL before failover.
+2. PostgreSQL Automatic Failover Test
+2.1 Objective
+Verify that CloudNativePG automatically promotes a healthy replica when the current PostgreSQL primary pod becomes unavailable.
+
+Initial primary: todo-postgres-2
+2.2 Simulated Primary Pod Failure
+Deleted only the current primary pod:
+kubectl delete pod todo-postgres-2 -n junior-devops
+Observed response:
+pod "todo-postgres-2" deleted from junior-devops namespace
+This simulated a primary pod failure. The command deleted the pod, not its persistent volume claim (PVC).
+2.3 Verified Automatic Promotion
+Checked the cluster status:
+kubectl get cluster todo-postgres -n junior-devops
+CloudNativePG selected todo-postgres-1 as the new primary.
+
+The cluster description showed these events:
+Normal  FailingOver     Current primary isn't healthy, initiating a failover from todo-postgres-2
+Normal  FailoverTarget  Failing over from todo-postgres-2 to todo-postgres-1
+The cluster description also reported:
+- Current primary: todo-postgres-1
+- Timeline ID: 3
+- All three PostgreSQL instances listed as healthy
+- All three PVCs listed as healthy
+Kubernetes recreated the deleted pod todo-postgres-2.
+2.4 Waited for Full Cluster Recovery
+Initially, the cluster showed:
+INSTANCES   READY   STATUS
+3           3       Waiting for the instances to become active
+Monitored the cluster until it reported:
+INSTANCES   READY   STATUS
+3           3       Cluster in healthy state
+Command used:
+kubectl get cluster todo-postgres -n junior-devops -w
+Result: All three PostgreSQL instances returned to a healthy state, with todo-postgres-1 remaining the primary.
+2.5 Verified Data After Failover
+After the cluster returned to a healthy state, queried the backend again:
+curl http://localhost:5001/todos
+The backend returned the same four records:
+- ID 2 – Test PostgreSQL persistence
+- ID 3 – learn Kubernetes
+- ID 4 – learn docker
+- ID 5 – CICD pipeline
+Result: The original TODO records remained accessible through the backend after automatic primary failover.
+3. Test Summary
+Test	Result
+Minikube node recovery	Passed
+CloudNativePG cluster has 3 ready instances	Passed
+Backend reads existing TODO records before failover	Passed
+Primary pod failure simulation	Passed
+Automatic promotion of a replica	Passed
+Replacement of the deleted PostgreSQL pod	Passed
+All 3 PostgreSQL instances return to healthy state	Passed
+Existing TODO records accessible after failover	Passed
+
+
+4. Important Environment Limitation
+The Kubernetes environment used for this test is a single-node Minikube cluster. All three PostgreSQL instances are scheduled on the same Kubernetes node.
+
+This test demonstrates PostgreSQL instance-level automatic failover managed by CloudNativePG. It does not demonstrate node-level high availability or protection against failure of the single Minikube node.
+5. Next Tasks
+The following assignment work remains:
+1. Configure Prometheus metrics collection.
+2. Configure Grafana dashboards for Kubernetes, backend, and PostgreSQL monitoring.
+3. Run load tests and verify Horizontal Pod Autoscaler (HPA) behavior.
+4. Perform additional application resilience tests, including backend pod failure and rolling updates.
+5. Complete final documentation, architecture details, and acceptance checks.
+6. Final Outcome
+On December 5, 2026, the Minikube environment was recovered, the three-instance CloudNativePG cluster was verified, and an automatic PostgreSQL primary failover was successfully exercised. The cluster returned to a healthy state, and all four existing TODO records remained accessible through the backend API.
