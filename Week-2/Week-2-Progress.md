@@ -3719,3 +3719,237 @@ This should return Kubernetes pod information if those metrics are being collect
 On December 5, 2026, Prometheus Community chart version 31.0.2 was installed successfully in the dedicated monitoring namespace. The Prometheus server, kube-state-metrics and Node Exporter pods were verified as Running, and the Prometheus 2Gi persistent volume claim was verified as Bound.
 
 Resume next time by opening the Prometheus dashboard and validating metrics. Do not repeat the installation unless later checks show it is necessary.
+
+Grafana Monitoring Progress --- 7 December 2026
+Project context
+This work is part of the Junior DevOps --- Highly Available Three-Tier
+Application on Kubernetes project.
+
+The application runs in the Kubernetes namespace junior-devops and
+contains a frontend, backend, and PostgreSQL managed by CloudNativePG
+(CNPG). Prometheus and Grafana are installed in the separate
+monitoring namespace.
+Monitoring architecture
+Kubernetes cluster
+       |
+       v
+Prometheus (collects and stores metrics)
+       |
+       v
+Grafana (queries Prometheus and visualizes metrics)
+       |
+       v
+Junior DevOps Kubernetes Monitoring dashboard
+Grafana's Prometheus data source URL:
+http://prometheus-server.monitoring.svc.cluster.local
+Completed setup
+Prometheus
+- Installed using Prometheus Community Helm chart version 31.0.2.
+- Namespace: monitoring.
+- Prometheus server pod verified Running (2/2).
+- Prometheus PVC verified Bound (2Gi).
+- Query up returned active scrape targets.
+- Kubernetes metrics such as kube_pod_info and
+  kube_pod_status_ready are available.
+Grafana
+- Installed using Helm chart grafana/grafana, version 10.5.15.
+- Namespace: monitoring.
+- Helm release: grafana.
+- Grafana pod verified Running (1/1).
+- Grafana PVC verified Bound (1Gi, StorageClass standard).
+- Grafana service: grafana, ClusterIP, port 80.
+- Admin credentials are stored in Kubernetes Secret grafana-admin.
+  The password is not stored in this document or the repository.
+- A provisioned data source named Prometheus connects Grafana to
+  Prometheus.
+- Grafana successfully queried the Prometheus API.
+Chart note: Helm displayed a deprecation warning for Grafana chart
+version 10.5.15. Installation succeeded, but chart
+maintenance/migration should be reviewed later.
+Accessing Grafana
+Run this in WSL:
+kubectl port-forward svc/grafana 3000:80 -n monitoring
+Then open http://localhost:3000. Keep the port-forward terminal open
+while using Grafana.
+
+The Grafana admin username is admin. Retrieve the password locally
+when needed:
+kubectl get secret grafana-admin -n monitoring \
+  -o jsonpath='{.data.admin-password}' | base64 --decode
+echo
+Do not commit the password or Secret data to Git.
+
+Prometheus port-forwarding is not required for Grafana to query
+Prometheus. Grafana uses the in-cluster service URL. Prometheus
+port-forwarding is only needed when opening the Prometheus UI directly
+in a browser.
+Grafana dashboard progress
+Dashboard name:
+Junior DevOps - Kubernetes Monitoring
+The dashboard has been saved.
+  Panel                   Status                  Notes
+  Application Pod         Completed               Uses
+Readiness                                       kube_pod_status_ready
+filtered to namespace
+junior-devops. Seven
+Ready pod series were
+observed at the time of
+verification. Historical
+graph drops may show
+earlier periods when pods
+were not Ready.
+
+  Backend Ready Replicas  Completed               Stat panel. Query
+returned 2 Ready
+backend replicas at the
+time of verification.
+
+  Kubernetes Pod CPU      In progress / not saved Raw cAdvisor CPU metrics
+Usage                                           exist, but the
+application-specific CPU
+query currently returns
+no data.
+
+  Kubernetes Memory Usage Not started             Actual memory usage query
+has not yet been
+successfully established
+for this namespace.
+
+  HPA Autoscaling         Not started             Panel not created yet.
+PostgreSQL Health       Not started             Panel not created yet.
+The first two panels are saved. The CPU panel should not be marked
+complete until a correct query returns data and the panel is saved.
+CPU panel investigation --- current stopping point
+Goal
+Create a CPU usage panel for workloads in the junior-devops namespace,
+ideally grouped by Kubernetes pod.
+What has been confirmed
+1. The raw metric container_cpu_usage_seconds_total exists in
+   Prometheus.
+2. Its observed scrape job is kubernetes-nodes-cadvisor.
+3. The raw cAdvisor series include labels such as instance, job,
+   id, cpu, and metrics_path.
+4. In the cAdvisor output inspected so far, the expected namespace
+   and pod labels were not present.
+5. A CPU query filtered by namespace, container, and image
+   returned No data, because those labels were absent from the
+   inspected cAdvisor series:
+sum by (pod) (
+  rate(container_cpu_usage_seconds_total{
+    namespace="junior-devops",
+    container!="",
+    image!=""
+  }[5m])
+) * 1000
+6. This query returned cluster-wide CPU data:
+sum by (pod) (
+  rate(container_cpu_usage_seconds_total{
+    id=~".*kubepods.*",
+    cpu="total"
+  }[5m])
+) * 1000
+Important: the inspected cAdvisor series did not consistently have a
+pod label. Treat this as a cluster/container-level view, not a
+verified per-pod CPU dashboard.
+7. kube_pod_info{namespace="junior-devops"} returned Kubernetes pod
+   metadata:
+   - 2 backend pods
+   - 2 frontend pods
+   - 3 PostgreSQL pods
+8. kube_pod_container_info{namespace="junior-devops"} returned
+   container metadata with namespace, pod, container, and
+   container_id labels.
+9. container_id values from kube_pod_container_info were in the
+   form:
+docker://<container-id>
+10. This label_replace expression successfully created an additional
+    id label without the docker:// prefix:
+label_replace(
+  kube_pod_container_info{
+    namespace="junior-devops"
+  },
+  "id", "$1", "container_id", "docker://(.*)"
+)
+The output confirmed that the normalized id label was created
+correctly.
+CPU join attempts that returned No data
+This join attempt returned no data:
+sum by (pod) (
+  rate(
+    container_cpu_usage_seconds_total{
+      id=~".*docker-.*",
+      cpu="total"
+    }[5m]
+  )
+  * on (id) group_left (namespace, pod, container)
+  label_replace(
+    kube_pod_container_info{
+      namespace="junior-devops"
+    },
+    "id", "$1", "container_id", "docker://(.*)"
+  )
+) * 1000
+A direct matching test also returned no matching IDs:
+count by (id) (
+  container_cpu_usage_seconds_total{cpu="total"}
+  * on (id)
+  group_left
+  label_replace(
+    kube_pod_container_info{namespace="junior-devops"},
+    "id", "$1", "container_id", "docker://(.*)"
+  )
+)
+Current conclusion
+The CPU metric and Kubernetes container metadata both exist. The
+label_replace normalization also works. However, the direct PromQL
+join between the cAdvisor CPU series and normalized Kubernetes container
+metadata produced no matching IDs.
+
+The exact cause has not yet been established. Do not assume the IDs
+are equal just because the normalized metadata IDs look plausible. The
+next diagnostic is to compare one complete id label from the raw
+cAdvisor metric with one complete normalized id label from
+kube_pod_container_info.
+Next steps when resuming
+Do not make Prometheus configuration changes or reinstall components
+yet.
+1. In Grafana Explore, run the raw cAdvisor query:
+container_cpu_usage_seconds_total{
+  cpu="total",
+  id=~".*docker.*"
+}
+2. Switch to Table view and copy one complete id label from a current
+   cAdvisor series.
+3. Run the normalized Kubernetes metadata query:
+label_replace(
+  kube_pod_container_info{namespace="junior-devops"},
+  "id", "$1", "container_id", "docker://(.*)"
+)
+4. Copy one complete id label from the normalized result.
+5. Compare the two IDs exactly. Check whether they refer to the same
+   running container and whether the cAdvisor series is current rather
+   than stale.
+6. Only after confirming the exact ID relationship, construct and test
+   the final CPU query.
+7. Once the CPU query returns correct application-specific data, add it
+   to the Grafana dashboard and save the panel.
+Remaining Grafana panels
+After CPU monitoring is resolved:
+1. Kubernetes Memory Usage --- use actual memory usage metrics, not
+   resource requests.
+2. HPA Autoscaling --- show desired/current replicas and scaling
+   activity.
+3. PostgreSQL Health --- show CNPG instance/pod readiness and
+   database health.
+Important safety and workflow notes
+- Work incrementally: explain the purpose of a command before asking
+  to run it.
+- Verify each query before adding it to a dashboard.
+- Do not label cluster-wide metrics as application-specific.
+- Do not confuse memory requests with actual memory consumption.
+- Do not store Grafana passwords, Kubernetes Secret values, or tokens
+  in Git.
+- Do not delete or recreate the Minikube profile, namespaces, PVCs, or
+  unrelated workloads as part of this monitoring work.
+- Stopping a kubectl port-forward process only closes local browser
+  access; it does not stop Prometheus or Grafana inside Kubernetes.
