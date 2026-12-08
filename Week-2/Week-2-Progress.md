@@ -3953,3 +3953,374 @@ Important safety and workflow notes
   unrelated workloads as part of this monitoring work.
 - Stopping a kubectl port-forward process only closes local browser
   access; it does not stop Prometheus or Grafana inside Kubernetes.
+
+# DevOps Project Progress – 08 December 2026
+
+## 1. Today's Objectives
+
+Today's main objectives were:
+
+- Recover Grafana and Prometheus monitoring services.
+- Complete all Grafana dashboard panels.
+- Verify CloudNativePG database health.
+- Check application readiness before load testing.
+- Prepare for k6 load testing.
+
+---
+
+## 2. Grafana and Prometheus Recovery
+
+### Problem Identified
+
+Grafana and Prometheus monitoring pods were in an Error state.
+
+Investigation revealed:
+
+- Minikube node was healthy.
+- MemoryPressure: False
+- DiskPressure: False
+- PIDPressure: False
+- Node status: Ready
+- Grafana initialization container failed with permission errors.
+
+Grafana error:
+
+```text
+chown: /var/lib/grafana/csv: Permission denied
+chown: /var/lib/grafana/png: Permission denied
+chown: /var/lib/grafana/pdf: Permission denied
+```
+
+### Root Cause
+
+The Grafana `init-chown-data` initialization container could not change ownership of directories inside the existing Minikube hostpath persistent volume.
+
+### Solution Implemented
+
+Updated:
+
+`monitoring/grafana-values.yaml`
+
+Added:
+
+```yaml
+initChownData:
+  enabled: false
+```
+
+Applied the configuration:
+
+```bash
+helm upgrade grafana grafana/grafana \
+  --version 10.5.15 \
+  --namespace monitoring \
+  -f monitoring/grafana-values.yaml \
+  --wait \
+  --timeout 5m
+```
+
+Helm upgrade completed successfully.
+
+### Verification
+
+```bash
+kubectl get pods -n monitoring
+```
+
+All four monitoring pods recovered:
+
+- Grafana: 1/1 Running
+- Prometheus Server: 2/2 Running
+- Kube State Metrics: 1/1 Running
+- Node Exporter: 1/1 Running
+
+Grafana dashboard was accessible again.
+
+**Important:** Existing Grafana dashboard data and PVC were preserved. No PVC or PV was deleted.
+
+---
+
+## 3. Grafana Dashboard Completion
+
+Completed all six dashboard panels.
+
+| No. | Dashboard Panel | Status |
+|---|---|---|
+| 1 | Application Pod Readiness | Completed |
+| 2 | Backend Ready Replicas | Completed |
+| 3 | Kubernetes Pod CPU Usage | Completed |
+| 4 | Kubernetes Pod Memory Usage | Completed |
+| 5 | Backend HPA - Current vs Desired Replicas | Completed |
+| 6 | PostgreSQL Pod Readiness | Completed |
+
+### Panel 1: Application Pod Readiness
+
+Prometheus query:
+
+```promql
+kube_pod_status_ready{
+  namespace="junior-devops",
+  condition="true"
+}
+```
+
+Monitors readiness of application pods.
+
+### Panel 2: Backend Ready Replicas
+
+Displays the number of ready backend replicas.
+
+### Panel 3: Kubernetes Pod CPU Usage
+
+CPU metrics did not initially contain Kubernetes pod labels.
+
+Resolved this by matching container IDs from:
+
+- `container_cpu_usage_seconds_total`
+- `kube_pod_container_info`
+
+Verified CPU query:
+
+```promql
+sum by (pod) (
+  label_replace(
+    rate(
+      container_cpu_usage_seconds_total{
+        cpu="total",
+        id=~".*docker-.*"
+      }[5m]
+    ),
+    "cid", "$1", "id", ".*docker-([0-9a-f]+)\\.scope"
+  )
+  * on (cid) group_left (namespace, pod, container)
+  label_replace(
+    kube_pod_container_info{
+      namespace="junior-devops",
+      container_id!=""
+    },
+    "cid", "$1", "container_id", "docker://(.*)"
+  )
+) * 1000
+```
+
+Unit: Millicores (mCPU).
+
+Successfully displayed backend, frontend and PostgreSQL pod CPU usage.
+
+### Panel 4: Kubernetes Pod Memory Usage
+
+Verified memory query:
+
+```promql
+sum by (pod) (
+  label_replace(
+    container_memory_working_set_bytes{
+      id=~".*docker-.*"
+    },
+    "cid", "$1", "id", ".*docker-([0-9a-f]+)\\.scope"
+  )
+  * on (cid) group_left (namespace, pod, container)
+  label_replace(
+    kube_pod_container_info{
+      namespace="junior-devops",
+      container_id!=""
+    },
+    "cid", "$1", "container_id", "docker://(.*)"
+  )
+) / 1024 / 1024
+```
+
+Unit: MiB.
+
+Successfully displayed memory usage for backend, frontend and PostgreSQL pods.
+
+### Panel 5: Backend HPA - Current vs Desired Replicas
+
+Used two Prometheus queries in the same panel.
+
+Current replicas:
+
+```promql
+kube_horizontalpodautoscaler_status_current_replicas{
+  namespace="junior-devops",
+  horizontalpodautoscaler="junior-devops-backend-hpa"
+}
+```
+
+Desired replicas:
+
+```promql
+kube_horizontalpodautoscaler_status_desired_replicas{
+  namespace="junior-devops",
+  horizontalpodautoscaler="junior-devops-backend-hpa"
+}
+```
+
+Legend names:
+
+- Current Replicas
+- Desired Replicas
+
+Successfully displayed scaling history, including a scaling event from 2 to 4 replicas and back to 2.
+
+Note: Direct HPA CPU utilization metrics were not available under the metric names tested. Kubernetes HPA status was verified separately using `kubectl get hpa`.
+
+### Panel 6: PostgreSQL Pod Readiness
+
+Prometheus query:
+
+```promql
+kube_pod_status_ready{
+  namespace="junior-devops",
+  pod=~"todo-postgres-[0-9]+",
+  condition="true"
+}
+```
+
+Successfully identified all three PostgreSQL pods.
+
+- todo-postgres-1
+- todo-postgres-2
+- todo-postgres-3
+
+All three pods were Ready.
+
+---
+
+## 4. CloudNativePG Database Health Verification
+
+Command:
+
+```bash
+kubectl get cluster todo-postgres -n junior-devops
+```
+
+Result:
+
+```text
+NAME            AGE   INSTANCES   READY   STATUS                     PRIMARY
+todo-postgres   19d   3           3       Cluster in healthy state   todo-postgres-1
+```
+
+Verified:
+
+- PostgreSQL instances: 3
+- Ready instances: 3
+- Cluster status: Healthy
+- Current primary: todo-postgres-1
+
+---
+
+## 5. Application and HPA Baseline Verification
+
+Commands:
+
+```bash
+kubectl get pods -n junior-devops
+kubectl get hpa -n junior-devops
+```
+
+### Application Pod Status
+
+| Component | Running Pods |
+|---|---:|
+| Backend | 2 |
+| Frontend | 2 |
+| PostgreSQL | 3 |
+| Total | 7 |
+
+All seven application pods were Running and Ready.
+
+### HPA Configuration
+
+```text
+NAME                        REFERENCE                          TARGETS       MINPODS   MAXPODS   REPLICAS
+junior-devops-backend-hpa   Deployment/junior-devops-backend   cpu: 1%/50%   2         4         2
+```
+
+Verified:
+
+- Minimum replicas: 2
+- Maximum replicas: 4
+- Current replicas: 2
+- Current CPU utilization: 1%
+- CPU target: 50%
+
+The backend was operating at its minimum replica count before load testing.
+
+---
+
+## 6. k6 Load Testing Preparation
+
+Checked whether k6 was installed:
+
+```bash
+k6 version
+```
+
+Result:
+
+```text
+Command 'k6' not found
+```
+
+k6 is not installed yet.
+
+### Next Task
+
+Install k6 in WSL Ubuntu using the official Debian package repository.
+
+Installation was not started today.
+
+---
+
+## 7. Next Session Plan
+
+Resume from k6 installation.
+
+Planned sequence:
+
+1. Install k6 in WSL.
+2. Verify k6 installation.
+3. Create a k6 load-testing script.
+4. Generate controlled HTTP traffic against the backend.
+5. Monitor backend CPU usage in Grafana.
+6. Observe HPA scaling from 2 toward 4 replicas.
+7. Stop the load test.
+8. Verify that backend replicas scale down.
+9. Record load-testing results.
+
+After load testing, continue with:
+
+- Pod failure and recovery testing.
+- PostgreSQL primary failure and automatic failover testing.
+- Data persistence verification.
+- Final project documentation.
+- README and architecture documentation.
+
+---
+
+## 8. Current Project Status
+
+| Area | Status |
+|---|---|
+| Flask backend | Completed |
+| Frontend | Completed |
+| Kubernetes deployment | Completed |
+| Helm deployment | Completed |
+| GitHub Actions CI/CD | Completed |
+| GitLab Container Registry | Completed |
+| CloudNativePG deployment | Completed |
+| Database migration and restoration | Completed |
+| PostgreSQL failover testing | Previously completed |
+| Prometheus monitoring | Completed |
+| Grafana monitoring | Completed |
+| Six Grafana dashboard panels | Completed |
+| k6 installation | Pending |
+| Load testing and HPA verification | Pending |
+| Final resilience testing | Pending |
+| Final documentation | Pending |
+
+**Today's stopping point:** Ready to install k6 and begin controlled load testing in the next session.
+
+**Important:** Preserve the existing Minikube profile `devops-fresh`, application workloads, PostgreSQL cluster and persistent volumes. Do not delete or recreate them unnecessarily.
