@@ -4324,3 +4324,415 @@ After load testing, continue with:
 **Today's stopping point:** Ready to install k6 and begin controlled load testing in the next session.
 
 **Important:** Preserve the existing Minikube profile `devops-fresh`, application workloads, PostgreSQL cluster and persistent volumes. Do not delete or recreate them unnecessarily.
+
+# DevOps Project – Daily Progress Report
+
+**Date:** 09 December 2026  
+**Project:** Highly Available Three-Tier Application on Kubernetes  
+**Environment:** WSL2, Docker Desktop, Minikube, Kubernetes, CloudNativePG
+
+---
+
+## 1. Today's Objectives
+
+1. Install and configure k6 for backend load testing.
+2. Execute backend load tests.
+3. Verify Kubernetes HPA autoscaling.
+4. Investigate PostgreSQL instability.
+5. Restore reliable CPU metrics collection.
+
+## 2. Work Completed
+
+### 2.1 k6 Installation
+
+Successfully installed k6 in the WSL environment.
+
+- Version: `v2.4.0`
+- Package installation completed successfully.
+- Resolved Ubuntu package dependency issues before installation.
+
+Verification:
+
+```bash
+k6 version
+```
+
+### 2.2 Backend Load Test Script
+
+Created the load-testing directory and script:
+
+```text
+load-tests/
+└── backend-load-test.js
+```
+
+Test script:
+
+```javascript
+import http from 'k6/http';
+import { check, sleep } from 'k6';
+
+export const options = {
+  vus: 5,
+  duration: '60s',
+};
+
+export default function () {
+  const response = http.get('http://localhost:5001/health');
+
+  check(response, {
+    'status is 200': (r) => r.status === 200,
+    'database is connected': (r) =>
+      r.json('database') === 'connected',
+  });
+
+  sleep(1);
+}
+```
+
+Backend port forwarding:
+
+```bash
+kubectl port-forward svc/junior-devops-backend 5001:5001 -n junior-devops
+```
+
+**Test observation:**
+
+- Initial k6 test returned HTTP failures.
+- Further investigation identified intermittent HTTP 503 responses.
+- Response body sometimes showed:
+
+```json
+{
+  "database": "disconnected",
+  "status": "unhealthy"
+}
+```
+
+Manual curl requests sometimes returned HTTP 200 with the database connected.
+
+**Conclusion:** Load testing is not yet successfully completed because backend database connectivity is intermittent.
+
+---
+
+## 3. Metrics Server Investigation and Fix
+
+### 3.1 Problem Identified
+
+Metrics Server was running but had experienced 18 restarts.
+
+Its events showed:
+
+- Readiness probe failures.
+- Liveness probe timeouts.
+- HTTP 500 responses.
+- Delayed responses to `/livez` and `/readyz`.
+
+The original probe configuration used a one-second timeout.
+
+### 3.2 Configuration Change
+
+Updated Metrics Server liveness and readiness probe timeouts to five seconds.
+
+Command:
+
+```bash
+kubectl patch deployment metrics-server -n kube-system --type=strategic -p '{"spec":{"template":{"spec":{"containers":[{"name":"metrics-server","livenessProbe":{"timeoutSeconds":5},"readinessProbe":{"timeoutSeconds":5}}]}}}}'
+```
+
+Verified rollout:
+
+```bash
+kubectl rollout status deployment/metrics-server -n kube-system
+```
+
+Result:
+
+```text
+deployment "metrics-server" successfully rolled out
+```
+
+New pod:
+
+```text
+metrics-server-6675bdc46-ngw78
+1/1 Running
+0 restarts
+```
+
+### 3.3 CPU Metrics Verification
+
+Command:
+
+```bash
+kubectl top pods -n junior-devops
+```
+
+CPU metrics were successfully returned for backend, frontend and PostgreSQL pods.
+
+### 3.4 HPA Verification
+
+Command:
+
+```bash
+kubectl get hpa -n junior-devops
+```
+
+Result:
+
+```text
+NAME                        REFERENCE                          TARGETS       MINPODS   MAXPODS   REPLICAS
+junior-devops-backend-hpa   Deployment/junior-devops-backend   cpu: 1%/50%   2         4         2
+```
+
+**Conclusion:** Metrics Server is working, and HPA is receiving CPU metrics again. Actual autoscaling under load is still pending.
+
+---
+
+## 4. PostgreSQL Investigation
+
+Database cluster:
+
+```text
+todo-postgres
+```
+
+Managed by CloudNativePG operator version `1.30.2`.
+
+PostgreSQL version: 18.
+
+### 4.1 Initial Cluster Status
+
+The cluster initially reported:
+
+```text
+INSTANCES: 3
+READY:     3
+STATUS:    Cluster in healthy state
+PRIMARY:   todo-postgres-1
+```
+
+All three PVCs were reported healthy.
+
+### 4.2 Problems Identified
+
+PostgreSQL pods experienced repeated liveness and readiness probe failures.
+
+Observed errors:
+
+```text
+context deadline exceeded
+```
+
+```text
+connection reset by peer
+```
+
+```text
+EOF
+```
+
+```text
+HTTP probe failed with statuscode: 500
+```
+
+Kubernetes also reported:
+
+```text
+Container postgres failed liveness probe,
+will be restarted
+```
+
+The primary PostgreSQL pod had accumulated 27 restarts.
+
+### 4.3 Infrastructure Investigation
+
+Checked Kubernetes node:
+
+```bash
+kubectl describe node devops-fresh
+```
+
+Node conditions:
+
+| Condition | Status |
+|---|---|
+| MemoryPressure | False |
+| DiskPressure | False |
+| PIDPressure | False |
+| Ready | True |
+
+Node resource usage:
+
+- CPU: 31%
+- Memory: 47%
+
+Actual PostgreSQL pod consumption was relatively low:
+
+| Pod | CPU | Memory |
+|---|---:|---:|
+| todo-postgres-1 | 39m | 83Mi |
+| todo-postgres-2 | 35m | 79Mi |
+| todo-postgres-3 | 45m | 75Mi |
+
+The Kubernetes API readiness checks also passed:
+
+```bash
+kubectl get --raw='/readyz?verbose'
+```
+
+Result:
+
+```text
+readyz check passed
+```
+
+### 4.4 CloudNativePG Operator Investigation
+
+Checked operator logs:
+
+```bash
+kubectl logs deployment/cnpg-controller-manager -n cnpg-system --since=30m --tail=80
+```
+
+The supplied logs showed successful operator startup and leader-election acquisition. They did not establish the cause of the PostgreSQL restarts.
+
+### 4.5 Cluster Configuration Update
+
+Updated the liveness-related configuration:
+
+```bash
+kubectl patch cluster todo-postgres -n junior-devops --type=merge -p '{"spec":{"livenessProbeTimeout":60,"probes":{"liveness":{"isolationCheck":{"enabled":true,"connectionTimeout":2000,"requestTimeout":2000}}}}}'
+```
+
+Verified the saved values:
+
+```bash
+kubectl get cluster todo-postgres -n junior-devops -o jsonpath='{.spec.livenessProbeTimeout}{"\n"}{.spec.probes.liveness.isolationCheck.connectionTimeout}{"\n"}{.spec.probes.liveness.isolationCheck.requestTimeout}{"\n"}'
+```
+
+Output:
+
+```text
+60
+2000
+2000
+```
+
+The configuration was accepted and verified, but database stability has not yet been confirmed.
+
+---
+
+## 5. Current Project Status at the End of Today
+
+### PostgreSQL Cluster
+
+Latest status:
+
+```text
+NAME            INSTANCES   READY   STATUS
+todo-postgres   3           2       Primary instance is being restarted without a switchover
+```
+
+Latest pod status:
+
+| Pod | Status |
+|---|---|
+| todo-postgres-1 | Completed |
+| todo-postgres-2 | Running, 1/1 |
+| todo-postgres-3 | Running, 1/1 |
+
+The primary instance is currently undergoing recovery.
+
+**Important:** Do not delete PostgreSQL pods, PVCs, or the CNPG cluster. Preserve the existing database data.
+
+### Backend
+
+- Two backend replicas running.
+- HPA configured for 2–4 replicas.
+- CPU target: 50%.
+- Database connectivity still needs verification.
+
+### Frontend
+
+- Two frontend replicas running.
+- Both pods are currently Ready.
+
+### Monitoring
+
+- Prometheus deployed.
+- Grafana deployed.
+- Metrics Server rollout completed successfully.
+- HPA CPU metrics available.
+
+---
+
+## 6. Pending Tasks for Next Session
+
+### Priority 1 – PostgreSQL Recovery
+
+- [ ] Inspect `todo-postgres-1` pod description.
+- [ ] Identify why the primary container stopped.
+- [ ] Allow CloudNativePG to recover the primary safely.
+- [ ] Verify all three PostgreSQL instances are Ready.
+- [ ] Verify the application database is accessible.
+- [ ] Check for new liveness and readiness failures.
+
+### Priority 2 – Backend Load Testing
+
+- [ ] Verify backend `/health` endpoint.
+- [ ] Confirm database connectivity.
+- [ ] Run k6 load test.
+- [ ] Review HTTP request success rate and response times.
+
+### Priority 3 – HPA Autoscaling
+
+- [ ] Monitor HPA during k6 execution.
+- [ ] Verify backend replica scaling from 2 towards 4.
+- [ ] Confirm replicas scale down after load decreases.
+- [ ] Record CPU utilization and replica counts.
+
+### Priority 4 – Documentation
+
+- [ ] Record k6 test results.
+- [ ] Document HPA scaling verification.
+- [ ] Update monitoring screenshots.
+- [ ] Update project README and final assignment documentation.
+
+---
+
+## 7. Starting Point for the Next Session
+
+Start by inspecting the PostgreSQL primary pod:
+
+```bash
+kubectl describe pod todo-postgres-1 -n junior-devops
+```
+
+Focus on:
+
+- Container State
+- Last State
+- Exit Code
+- Restart Count
+- Events
+
+Do not restart Minikube or manually delete PostgreSQL resources before investigating the primary's recovery state.
+
+---
+
+## 8. Key Learning Outcomes
+
+Today's work provided practical experience with:
+
+1. Installing and configuring k6.
+2. Writing HTTP load-testing scripts.
+3. Kubernetes liveness and readiness probes.
+4. Metrics Server and Kubernetes resource metrics.
+5. Horizontal Pod Autoscaling.
+6. CloudNativePG operator management.
+7. PostgreSQL high-availability concepts.
+8. Kubernetes pod events and troubleshooting.
+9. Persistent volume protection during database recovery.
+
+**End-of-day summary:** Metrics Server and HPA CPU metrics have been restored. PostgreSQL primary recovery and successful k6 load testing remain the immediate priorities for the next session.
