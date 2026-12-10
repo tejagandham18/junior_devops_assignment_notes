@@ -4736,3 +4736,274 @@ Today's work provided practical experience with:
 9. Persistent volume protection during database recovery.
 
 **End-of-day summary:** Metrics Server and HPA CPU metrics have been restored. PostgreSQL primary recovery and successful k6 load testing remain the immediate priorities for the next session.
+
+
+# Day 2 – Kubernetes Load Testing and HPA Autoscaling
+
+## 1. Overview
+
+Today, we focused on testing the performance of our three-tier application deployed on Kubernetes.
+
+Our main objectives were:
+
+- Troubleshoot the HTTP 503 errors encountered during laptop-based k6 testing.
+- Execute k6 load tests from inside Kubernetes.
+- Verify backend health and database connectivity under load.
+- Configure and validate Horizontal Pod Autoscaling (HPA).
+- Verify that Kubernetes automatically increases backend replicas when CPU utilization increases.
+
+## 2. Troubleshooting the Initial k6 Testing Approach
+
+Initially, we executed k6 from our local laptop using `kubectl port-forward` to access the backend service.
+
+However, we repeatedly encountered:
+
+```text
+HTTP 503 Service Unavailable
+
+{
+  "database": "disconnected",
+  "status": "unhealthy"
+}
+```
+
+Interestingly, manually accessing the backend health endpoint returned a successful response:
+
+```json
+{
+  "database": "connected",
+  "status": "healthy"
+}
+```
+
+This indicated inconsistent results between our manual health checks and laptop-based load testing.
+
+### Solution: Running k6 Inside Kubernetes
+
+We changed our testing approach by running k6 inside the Kubernetes cluster.
+
+Instead of accessing the backend through port-forwarding, we used its internal Kubernetes Service DNS:
+
+```text
+http://junior-devops-backend.junior-devops.svc.cluster.local:5001/health
+```
+
+We created a ConfigMap to provide the k6 test script to the testing pod.
+
+```bash
+kubectl create configmap backend-k6-script \
+  --from-file=backend-load-test.js=load-tests/backend-load-test.js \
+  -n junior-devops
+```
+
+**Why did we change the approach?**
+
+- To avoid depending on the problematic port-forward testing path.
+- To access the backend through its internal Kubernetes Service.
+- To perform load testing from within the cluster.
+- To validate backend health and database connectivity under simulated traffic.
+
+**Note:** The exact root cause of the original HTTP 503 errors was not conclusively identified. Moving k6 inside Kubernetes provided a reliable testing path, but does not prove that port-forwarding was the underlying cause.
+
+## 3. k6 Smoke Test
+
+We started with a small test to verify that the internal testing setup was working correctly.
+
+| Configuration | Value |
+|---|---:|
+| Virtual Users (VUs) | 1 |
+| Test Duration | 10 seconds |
+
+### Results
+
+| Metric | Result |
+|---|---:|
+| HTTP Requests | 9 |
+| Checks Passed | 18/18 |
+| HTTP Failures | 0 |
+| Average Response Time | 116.49 ms |
+
+**Result:** Successful.
+
+Both HTTP status and database connectivity checks passed.
+
+## 4. Standard Load Test
+
+After the smoke test, we increased the number of virtual users.
+
+| Configuration | Value |
+|---|---:|
+| Virtual Users (VUs) | 5 |
+| Test Duration | 60 seconds |
+
+### Results
+
+| Metric | Result |
+|---|---:|
+| HTTP Requests | 276 |
+| Checks Passed | 552/552 |
+| HTTP Failures | 0 |
+| Average Response Time | 90.91 ms |
+| Median Response Time | 26.1 ms |
+| 95th Percentile (P95) | 488.69 ms |
+| Maximum Response Time | 1.69 seconds |
+
+**Result:** Successful.
+
+The backend successfully handled the simulated traffic, and all checks passed.
+
+## 5. Horizontal Pod Autoscaling (HPA)
+
+We configured and verified Kubernetes Horizontal Pod Autoscaling for the backend deployment.
+
+### HPA Configuration
+
+| Setting | Value |
+|---|---:|
+| Minimum Replicas | 2 |
+| Maximum Replicas | 4 |
+| CPU Utilization Target | 50% |
+| Backend CPU Request | 100m |
+| Backend CPU Limit | 500m |
+| Backend Memory Request | 128Mi |
+| Backend Memory Limit | 256Mi |
+
+HPA automatically adjusts the number of backend pods based on resource utilization.
+
+### Monitoring HPA
+
+We used:
+
+```bash
+kubectl get hpa -n junior-devops -w
+```
+
+This command continuously displays CPU utilization and the current replica count.
+
+## 6. HPA Load Test – 20 Virtual Users
+
+We performed a higher-load test to verify whether Kubernetes could automatically scale the backend.
+
+| Configuration | Value |
+|---|---:|
+| Virtual Users (VUs) | 20 |
+| Test Duration | 90 seconds |
+
+### k6 Results
+
+| Metric | Result |
+|---|---:|
+| HTTP Requests | 1,637 |
+| Checks Passed | 3,274/3,274 |
+| HTTP Failures | 0 |
+| Average Response Time | 105.94 ms |
+| Median Response Time | 14.08 ms |
+| 95th Percentile (P95) | 319.74 ms |
+| Maximum Response Time | 5.48 seconds |
+
+**Result:** Successful.
+
+Both checks passed:
+
+- HTTP status is 200.
+- Database is connected.
+
+There were no HTTP failures during this test.
+
+## 7. HPA Autoscaling Verification
+
+During the 20-user load test, backend CPU utilization increased.
+
+Observed CPU utilization:
+
+```text
+1% → 32% → 96%
+```
+
+Our configured CPU target was 50%.
+
+When CPU utilization increased beyond the target, Kubernetes automatically scaled the backend deployment.
+
+### Scaling Demonstration
+
+Before load testing:
+
+```text
+Backend Replicas: 2
+```
+
+During load testing:
+
+```text
+Backend Replicas: 4
+```
+
+Kubernetes created two additional backend pods.
+
+We verified that all four backend pods reached Running and Ready status.
+
+### Final HPA Verification
+
+```text
+NAME                         REFERENCE                     TARGETS    MINPODS   MAXPODS   REPLICAS
+junior-devops-backend-hpa    Deployment/backend            15%/50%    2         4         4
+```
+
+The backend deployment was verified with:
+
+```text
+READY:      4/4
+UP-TO-DATE: 4
+AVAILABLE:  4
+```
+
+**Important:** The CPU utilization had reduced to 15%, but the deployment still had four replicas at the time of our final check. HPA scale-down was not independently verified.
+
+## 8. Technologies and Tools Used
+
+| Technology | Purpose |
+|---|---|
+| Kubernetes | Container orchestration |
+| Minikube | Local Kubernetes environment |
+| kubectl | Kubernetes resource management |
+| CloudNativePG | PostgreSQL cluster management |
+| PostgreSQL | Application database |
+| ConfigMap | Providing the k6 test script |
+| k6 | Load and performance testing |
+| HPA | Automatic backend scaling |
+| Metrics Server | Providing CPU and memory metrics |
+| Prometheus | Metrics collection |
+| Grafana | Monitoring and visualization |
+
+## 9. Key Achievements Today
+
+- Successfully troubleshot inconsistent laptop-based k6 testing results.
+- Changed the load-testing approach to run k6 inside Kubernetes.
+- Configured the k6 script to use internal Kubernetes Service DNS.
+- Completed a successful smoke test.
+- Completed a successful 5-user load test.
+- Completed a successful 20-user load test.
+- Verified backend health and database connectivity during load testing.
+- Observed zero HTTP failures in the successful in-cluster tests.
+- Verified HPA autoscaling from 2 to 4 backend replicas.
+- Confirmed that all four backend replicas became Ready.
+
+## 10. Remaining Tasks
+
+The following tasks are planned for the next development session:
+
+1. Perform a controlled PostgreSQL primary failover test.
+2. Verify that a standby replica is promoted successfully.
+3. Verify application database connectivity after failover.
+4. Capture screenshots and testing evidence.
+5. Complete the final project documentation.
+
+## 11. Conclusion
+
+Today, we successfully validated the backend using k6 performance testing and demonstrated Kubernetes Horizontal Pod Autoscaling.
+
+We executed tests with 1, 5 and 20 virtual users. All successful in-cluster tests completed with 100% of their checks passing and zero HTTP failures.
+
+We also demonstrated automatic backend scaling from two to four replicas when CPU utilization increased beyond the configured 50% target.
+
+This work demonstrates practical experience with Kubernetes service networking, performance testing, troubleshooting, resource monitoring and automatic scaling.
