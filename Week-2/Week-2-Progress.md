@@ -5007,3 +5007,168 @@ We executed tests with 1, 5 and 20 virtual users. All successful in-cluster test
 We also demonstrated automatic backend scaling from two to four replicas when CPU utilization increased beyond the configured 50% target.
 
 This work demonstrates practical experience with Kubernetes service networking, performance testing, troubleshooting, resource monitoring and automatic scaling.
+
+
+DevOps Project Notes -- 11 December 2026
+1. Session objective
+Continue the Junior DevOps Engineering Assignment: a highly available
+three-tier application deployed on Kubernetes. Today's work focused on
+identifying the application's PostgreSQL database, verifying its data,
+creating a correct database backup, and beginning replication checks
+before a future failover test.
+2. Confirmed application database
+The CloudNativePG cluster is todo-postgres in the junior-devops
+namespace.
+
+  Database    Owner         Tables
+  app       app         No application tables
+todo_db   todo_user   public.todos
+
+The application database is todo_db. The todos table contains these
+columns:
+  Column                  Type                         Nullable / default
+  id                    bigint                     NOT NULL; sequence
+default
+
+  task                  text                       NOT NULL
+
+  completed             boolean                    Default false
+created_at            timestamp with time zone   Default
+CURRENT_TIMESTAMP
+A count query returned 4 records in public.todos.
+Commands used
+Check tables:
+DB_PASSWORD=$(kubectl get secret todo-user-password \
+  -n junior-devops \
+  -o jsonpath='{.data.password}' | base64 -d)
+
+kubectl exec -n junior-devops todo-postgres-1 -c postgres -- \
+  env PGPASSWORD="$DB_PASSWORD" \
+  psql -h 127.0.0.1 -U todo_user -d todo_db -c "\dt"
+
+unset DB_PASSWORD
+Inspect the table and count records:
+DB_PASSWORD=$(kubectl get secret todo-user-password \
+  -n junior-devops \
+  -o jsonpath='{.data.password}' | base64 -d)
+
+kubectl exec -n junior-devops todo-postgres-1 -c postgres -- \
+  env PGPASSWORD="$DB_PASSWORD" \
+  psql -h 127.0.0.1 -U todo_user -d todo_db -c "\d todos"
+
+kubectl exec -n junior-devops todo-postgres-1 -c postgres -- \
+  env PGPASSWORD="$DB_PASSWORD" \
+  psql -h 127.0.0.1 -U todo_user -d todo_db -c \
+  "SELECT COUNT(*) AS total_records FROM todos;"
+
+unset DB_PASSWORD
+3. Created and verified the correct database backup
+Created a dump of todo_db from the PostgreSQL pod and saved it in the
+project repository:
+
+backups/cnpg-todo-db-backup.sql
+
+Command used:
+DB_PASSWORD=$(kubectl get secret todo-user-password \
+  -n junior-devops \
+  -o jsonpath='{.data.password}' | base64 -d)
+
+kubectl exec -n junior-devops todo-postgres-1 -c postgres -- \
+  env PGPASSWORD="$DB_PASSWORD" \
+  pg_dump -h 127.0.0.1 -U todo_user -d todo_db \
+  > backups/cnpg-todo-db-backup.sql
+
+unset DB_PASSWORD
+Verified the dump:
+ls -lh backups/cnpg-todo-db-backup.sql
+
+grep -E 'CREATE TABLE|COPY public.todos|PostgreSQL database dump complete' \
+  backups/cnpg-todo-db-backup.sql
+Verification results:
+- File size: approximately 2.3 KB.
+- Contains CREATE TABLE public.todos.
+- Contains
+  COPY public.todos (id, task, completed, created_at) FROM stdin;.
+- Contains -- PostgreSQL database dump complete --.
+These checks confirm that the dump includes the table definition and
+data section and that pg_dump completed. The dump has not yet been
+restored or independently tested.
+Earlier backup files
+- backups/todo_db_backup.sql is the older migration backup created
+  on 19 November.
+- backups/cnpg-current-backup.sql was created during earlier
+  troubleshooting but targeted the default postgres database because
+  the assumed environment variables were empty. It is not the correct
+  application database backup.
+- Both older files were left untouched.
+4. Confirmed backend database configuration
+Inspected the running backend deployment:
+kubectl exec -n junior-devops deployment/junior-devops-backend -- \
+  sh -c 'echo "DB_HOST=$DB_HOST"; echo "DB_NAME=$DB_NAME"; echo "DB_USER=$DB_USER"; echo "DB_PORT=$DB_PORT"'
+Output:
+DB_HOST=todo-postgres-rw
+DB_NAME=todo_db
+DB_USER=todo_user
+DB_PORT=5432
+The backend is configured to connect to todo_db through the CNPG
+read-write service todo-postgres-rw.
+5. Replication check -- unresolved
+Attempted to inspect connected replicas using PostgreSQL's
+pg_stat_replication view on todo-postgres-1:
+DB_PASSWORD=$(kubectl get secret todo-user-password \
+  -n junior-devops \
+  -o jsonpath='{.data.password}' | base64 -d)
+
+kubectl exec -n junior-devops todo-postgres-1 -c postgres -- \
+  env PGPASSWORD="$DB_PASSWORD" \
+  psql -h 127.0.0.1 -U todo_user -d todo_db -c \
+  "SELECT application_name, client_addr, state, sync_state
+   FROM pg_stat_replication;"
+
+unset DB_PASSWORD
+Result:
+(0 rows)
+The queried instance did not report connected streaming standbys in
+pg_stat_replication at that moment. This alone does not prove
+replication is broken. We have not yet confirmed whether
+todo-postgres-1 is currently the primary or checked the roles of all
+PostgreSQL instances.
+
+No PostgreSQL pods were restarted or deleted during this check.
+6. Next session -- resume from here
+The next command has not been run yet. First inspect the CNPG
+cluster status and PostgreSQL pod roles:
+echo "========== CNPG CLUSTER STATUS =========="
+
+kubectl get cluster todo-postgres -n junior-devops
+
+echo ""
+echo "========== POSTGRES POD ROLES =========="
+
+kubectl get pods -n junior-devops \
+  -l cnpg.io/cluster=todo-postgres \
+  -L role
+Then:
+1. Confirm which instance is the current primary.
+2. Confirm whether the other instances are healthy standbys.
+3. Run replication checks against the confirmed primary.
+4. Investigate any replication issue before attempting failover.
+5. Verify application and database health.
+6. Plan a controlled failover test only after the cluster is confirmed
+   healthy.
+7. Safety reminders
+- Preserve the existing Minikube profile, workloads, PostgreSQL
+  cluster, PVCs, and application data.
+- Do not delete or restart PostgreSQL pods just to force failover
+  before diagnosing the zero-row replication result.
+- Keep backups/cnpg-todo-db-backup.sql.
+- All three PostgreSQL instances are running within a single-node
+  Minikube environment. This is useful for practicing database
+  replication and failover, but it does not protect against failure of
+  the Minikube node itself.
+- A successful dump command and structural checks are evidence that a
+  backup was created, but a restore test is still needed to prove
+  recoverability.
+Session status: Application database identified, four records
+confirmed, correct CNPG database dump created and checked, backend
+configuration confirmed, replication investigation pending.
