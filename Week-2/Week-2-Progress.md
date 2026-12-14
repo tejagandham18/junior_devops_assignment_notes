@@ -5172,3 +5172,124 @@ Then:
 Session status: Application database identified, four records
 confirmed, correct CNPG database dump created and checked, backend
 configuration confirmed, replication investigation pending.
+
+DevOps Project Progress -- 14 December 2026
+Today's Summary
+Today we restored the GitHub Actions self-hosted runner, reran the
+previously cancelled workflow, and verified that the complete CI/CD
+pipeline succeeded.
+1. PostgreSQL / CNPG Work
+- Took a manual SQL backup before rebuilding the problematic
+  PostgreSQL replica.
+- Backup file: backups/pre-rebuild-todo-db.sql
+- Rebuilt the affected CNPG replica and checked that the
+  three-instance PostgreSQL cluster returned to a healthy state.
+- Performed a controlled PostgreSQL primary promotion using
+  CloudNativePG.
+- Verified that the other database instances were streaming from the
+  new primary.
+- Checked that the application could connect to the database through
+  its health endpoint.
+- Verified that the existing Todo records were still present after the
+  database operation.
+Important: The promotion performed was controlled. It should not be
+described as proof of an unplanned automatic failover test unless that
+separate failure scenario is tested and documented.
+2. GitHub Actions Self-Hosted Runner
+The GitHub Actions workflow had previously been cancelled because no
+self-hosted runner was available for 24 hours. This was a runner
+availability issue, not a failure in the application or pipeline steps.
+
+We located the runner in:
+~/junior-devops-ha-app/actions-runner
+Started it manually:
+cd ~/junior-devops-ha-app/actions-runner
+./run.sh
+The terminal confirmed that the runner connected to GitHub and began
+listening for jobs:
+√ Connected to GitHub
+Current runner version: '2.338.2'
+Listening for Jobs
+The runner terminal was kept open while the workflow ran.
+
+Note: The runner was started manually in the foreground. Keep that
+terminal open while GitHub Actions needs this runner. Closing it will
+disconnect the runner.
+3. GitHub Actions Workflow -- Run #8
+We reran the previously cancelled workflow:
+- Workflow: Junior DevOps CI/CD Pipeline
+- Run: #8
+- Commit: 79b53f (short SHA shown in GitHub Actions)
+- Branch: main
+- Workflow run title: Add PostgreSQL Automatic Failover Test
+  documentation
+- Final status: Success
+- Duration shown: 5 minutes 49 seconds
+All four jobs completed successfully:
+
+  Job                                Result
+  Run Backend Tests                  Passed
+Build and Push Docker Images       Passed
+Verify WSL Runner and Kubernetes   Passed
+Deploy Application to Kubernetes   Passed
+What the successful run confirms
+- The backend test stage completed successfully.
+- Docker images were built and pushed to the configured container
+  registry.
+- The self-hosted runner could access the required local tools and
+  Kubernetes environment.
+- The Helm deployment command completed successfully.
+- The workflow's deployment rollout verification steps completed
+  successfully.
+4. CI/CD Execution Flow
+The project currently uses the following arrangement:
+1. Source code is hosted in GitHub.
+2. GitHub Actions runs the workflow using the self-hosted runner in
+   WSL.
+3. The workflow runs backend tests.
+4. Docker builds the backend and frontend images.
+5. Images are pushed to GitLab Container Registry.
+6. The workflow uses Helm to deploy/update the application in the
+   junior-devops Kubernetes namespace.
+7. The workflow checks the backend and frontend deployment rollouts.
+Platform clarification: The CI/CD pipeline runs in GitHub
+Actions. GitLab is being used as the container image registry; the use
+of GitLab Container Registry does not mean the pipeline runs on GitLab
+CI.
+5. Useful Project Details
+  Item                                    Value
+  Repository directory in WSL             ~/junior-devops-ha-app
+Kubernetes context / Minikube profile   devops-fresh
+Application namespace                   junior-devops
+CNPG operator namespace                 cnpg-system
+Helm release                            junior-devops
+Helm chart path                         helm/junior-devops-ha-app
+GitHub workflow file                    .github/workflows/ci-cd.yml
+Manual database backup                  backups/pre-rebuild-todo-db.sql
+6. Remaining Work
+The following tasks are planned for the next work session:
+1. README.md documentation -- document the project, architecture,
+   setup, deployment, configuration and validation steps.
+2. Architecture diagram -- prepare a diagram of the three-tier
+   application, Kubernetes resources, CNPG database cluster, CI/CD flow
+   and monitoring components.
+3. Final validation -- review the application, database
+   replication, HPA, monitoring and deployment status.
+4. Evidence collection -- collect relevant screenshots, command
+   outputs and test results for the assignment submission.
+7. Accuracy Notes / Current Limitations
+- The successful GitHub Actions run confirms that the four workflow
+  jobs passed. It does not, by itself, prove every assignment failure
+  scenario has been tested.
+- The PostgreSQL promotion performed today was controlled.
+- The three CNPG database instances are running within the same
+  Minikube environment/node. This does not demonstrate protection
+  against a Minikube node failure.
+- The self-hosted GitHub Actions runner was started manually and may
+  need to be started again after its terminal or WSL session stops.
+- Do not claim that continuous database backups, automated alerting,
+  or an Ingress resource are configured unless they are separately
+  implemented and verified.
+End-of-day status: GitHub Actions Run #8 completed successfully,
+with all four jobs green. The next session will focus on documentation,
+architecture, final validation and submission evidence.
