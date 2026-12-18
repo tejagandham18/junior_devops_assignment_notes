@@ -5293,3 +5293,461 @@ The following tasks are planned for the next work session:
 End-of-day status: GitHub Actions Run #8 completed successfully,
 with all four jobs green. The next session will focus on documentation,
 architecture, final validation and submission evidence.
+
+
+# DevOps Assignment – Daily Progress Notes
+
+**Date:** December 18, 2026  
+**Project:** Highly Available Three-Tier Application on Kubernetes
+
+## 1. Today's Objectives
+
+Today, we focused on addressing code review feedback and improving Kubernetes application configuration.
+
+Completed the following:
+1. Configured backend readiness and liveness probes.
+2. Fixed database initialization script tracking in Git.
+3. Updated README with database setup instructions.
+4. Integrated Kubernetes ConfigMap with the backend Deployment.
+
+---
+
+## 2. Issue 1 – Readiness and Liveness Probes
+
+### Objective
+Configure Kubernetes health checks to monitor backend application health.
+
+### Changes implemented
+
+Updated:
+
+`helm/junior-devops-ha-app/templates/backend-deployment.yaml`
+
+**Readiness Probe:**
+- Uses HTTP GET.
+- Endpoint: `/health`
+- Port: `5001`
+- Checks whether the backend can receive traffic.
+- The endpoint also verifies database connectivity.
+
+**Liveness Probe:**
+- Uses TCP socket.
+- Port: `5001`
+- Checks whether the backend process is responding.
+
+### Verification
+
+Executed:
+
+```bash
+helm lint helm/junior-devops-ha-app
+```
+
+Result: Successful.
+
+Deployed the updated Helm chart and verified:
+
+```bash
+kubectl describe deployment junior-devops-backend -n junior-devops
+```
+
+Both probes were configured correctly.
+
+Also verified:
+
+```bash
+kubectl get pods -n junior-devops
+```
+
+Backend pods were running successfully.
+
+**Status: COMPLETED**
+
+---
+
+## 3. Issue 2 – Database Initialization Script and Git Ignore
+
+### Objective
+Ensure the database initialization script is included in the Git repository.
+
+### Problem identified
+
+The `.gitignore` file contained:
+
+```gitignore
+*.sql
+```
+
+This rule was ignoring the database initialization script:
+
+`database/init.sql`
+
+### Solution
+
+Updated `.gitignore`:
+
+```gitignore
+# Include database initialization schema
+!database/init.sql
+```
+
+This allows the initialization script to be tracked while keeping other SQL backup files ignored.
+
+### Database initialization script
+
+The file `database/init.sql` contains:
+
+```sql
+CREATE TABLE IF NOT EXISTS todos (
+    id BIGSERIAL PRIMARY KEY,
+    task TEXT NOT NULL,
+    completed BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+```
+
+### Git commit
+
+```text
+30c4e58 Add database initialization script
+```
+
+**Status: COMPLETED**
+
+---
+
+## 4. Issue 3 – README Database Documentation
+
+### Objective
+Improve project documentation so that someone cloning the repository can understand the database configuration and setup process.
+
+### Changes implemented
+
+Updated the database section in `README.md`.
+
+Added documentation for:
+
+1. CNPG database configuration.
+2. Kubernetes namespace creation.
+3. Database Secret creation.
+4. Database environment variables.
+5. Database initialization using `database/init.sql`.
+6. Database connectivity verification.
+7. PostgreSQL primary and replica information.
+
+### Kubernetes Secret creation command documented
+
+```bash
+kubectl create secret generic todo-user-password \
+  --namespace junior-devops \
+  --from-literal=password='<YOUR_DATABASE_PASSWORD>'
+```
+
+The password must match the password configured for the PostgreSQL database role.
+
+### Git commit
+
+```text
+8bde0bb Document database secret and initialization setup
+```
+
+**Status: COMPLETED**
+
+---
+
+## 5. Issue 4 – Kubernetes ConfigMap Integration
+
+### Objective
+
+Separate non-sensitive database configuration from sensitive credentials.
+
+Previously, database configuration variables were individually defined inside the backend Deployment.
+
+We changed this approach by introducing a Kubernetes ConfigMap.
+
+### Step 1 – Created ConfigMap template
+
+Created:
+
+`helm/junior-devops-ha-app/templates/backend-configmap.yaml`
+
+Configuration:
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: junior-devops-backend-config
+  namespace: {{ .Values.namespace }}
+data:
+  DB_HOST: {{ .Values.backend.database.host | quote }}
+  DB_PORT: {{ .Values.backend.database.port | quote }}
+  DB_NAME: {{ .Values.backend.database.name | quote }}
+  DB_USER: {{ .Values.backend.database.user | quote }}
+```
+
+### Step 2 – Updated Backend Deployment
+
+Updated:
+
+`helm/junior-devops-ha-app/templates/backend-deployment.yaml`
+
+Added:
+
+```yaml
+envFrom:
+  - configMapRef:
+      name: junior-devops-backend-config
+```
+
+This loads the non-sensitive database configuration from the ConfigMap.
+
+The database password continues to come from the Kubernetes Secret:
+
+```yaml
+env:
+  - name: DB_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: {{ .Values.backend.database.existingSecret }}
+        key: {{ .Values.backend.database.secretKey }}
+```
+
+### Configuration separation
+
+| Variable | Storage |
+|---|---|
+| DB_HOST | ConfigMap |
+| DB_PORT | ConfigMap |
+| DB_NAME | ConfigMap |
+| DB_USER | ConfigMap |
+| DB_PASSWORD | Kubernetes Secret |
+
+### Step 3 – Helm validation
+
+Executed:
+
+```bash
+helm lint helm/junior-devops-ha-app
+```
+
+Result: Successful.
+
+Rendered the Helm templates:
+
+```bash
+helm template junior-devops helm/junior-devops-ha-app \
+  -n junior-devops \
+  --set backend.image.tag=7c95b3f \
+  --set frontend.image.tag=7c95b3f
+```
+
+Verified:
+- ConfigMap values were rendered correctly.
+- Backend Deployment referenced the ConfigMap.
+- Database password remained in the Secret.
+- Readiness and liveness probes were preserved.
+- Existing image tags were retained.
+
+### Step 4 – Deployed using Helm
+
+Executed:
+
+```bash
+helm upgrade junior-devops helm/junior-devops-ha-app \
+  -n junior-devops \
+  --reuse-values \
+  --set backend.image.tag=7c95b3f \
+  --set frontend.image.tag=7c95b3f \
+  --wait \
+  --timeout 5m
+```
+
+Result:
+
+```text
+Release "junior-devops" has been upgraded.
+STATUS: deployed
+REVISION: 8
+DESCRIPTION: Upgrade complete
+```
+
+### Step 5 – Verified ConfigMap
+
+Executed:
+
+```bash
+kubectl describe configmap junior-devops-backend-config -n junior-devops
+```
+
+Verified values:
+
+```text
+DB_HOST: todo-postgres-rw
+DB_NAME: todo_db
+DB_PORT: 5432
+DB_USER: todo_user
+```
+
+### Step 6 – Verified Backend Rollout
+
+Executed:
+
+```bash
+kubectl rollout status deployment/junior-devops-backend -n junior-devops
+```
+
+Result:
+
+```text
+deployment "junior-devops-backend" successfully rolled out
+```
+
+### Step 7 – Verified Kubernetes Pods
+
+Executed:
+
+```bash
+kubectl get pods -n junior-devops
+```
+
+Verified:
+- Two backend pods running.
+- Two frontend pods running.
+- Three PostgreSQL pods running.
+
+### Step 8 – Verified ConfigMap Environment Variables
+
+Executed:
+
+```bash
+kubectl exec -n junior-devops junior-devops-backend-79c5bb747f-wcp22 -- printenv | grep -E '^DB_(HOST|PORT|NAME|USER)='
+```
+
+Output:
+
+```text
+DB_HOST=todo-postgres-rw
+DB_NAME=todo_db
+DB_PORT=5432
+DB_USER=todo_user
+```
+
+The password was not printed for security reasons.
+
+### Step 9 – Verified Database Connectivity
+
+Started port forwarding:
+
+```bash
+kubectl port-forward -n junior-devops service/junior-devops-backend 5001:5001
+```
+
+Executed in another terminal:
+
+```bash
+curl http://localhost:5001/health
+```
+
+Response:
+
+```json
+{
+  "database": "connected",
+  "status": "healthy"
+}
+```
+
+**Result: ConfigMap integration successfully deployed and verified.**
+
+**Status: COMPLETED**
+
+---
+
+## 6. Git Progress
+
+Two local commits were created today:
+
+| Commit | Description |
+|---|---|
+| `30c4e58` | Add database initialization script |
+| `8bde0bb` | Document database secret and initialization setup |
+
+These commits have not yet been pushed to GitHub.
+
+Other existing local changes and untracked files were preserved.
+
+---
+
+## 7. Updated Code Review Progress
+
+| No. | Review Recommendation | Status |
+|---|---|---|
+| 1 | Readiness and liveness probes | COMPLETED |
+| 2 | Database initialization script and Git ignore | COMPLETED |
+| 3 | README database and Secret documentation | COMPLETED |
+| 4 | ConfigMap integration | COMPLETED |
+| 5 | Database connection pooling | PENDING |
+| 6 | Gunicorn instead of Flask development server | PENDING |
+| 7 | Non-root Docker containers | PENDING |
+| 8 | Pod Disruption Budget (PDB) | PENDING |
+| 9 | CloudNativePG backups | PENDING |
+| 10 | Repository cleanup | PENDING |
+
+---
+
+## 8. Next Session – Planned Activities
+
+### Issue 5 – Database Connection Pooling
+
+**Technology:** Psycopg 3 Connection Pool (`psycopg_pool`)
+
+Planned activities:
+
+1. Inspect `backend/app.py`.
+2. Inspect `requirements.txt`.
+3. Install `psycopg_pool`.
+4. Implement reusable database connections.
+5. Update CRUD API functions to use the connection pool.
+6. Update the health-check endpoint.
+7. Test the backend locally.
+8. Deploy and verify in Kubernetes.
+9. Monitor PostgreSQL connections.
+
+Initial proposed connection pool configuration:
+
+| Setting | Value |
+|---|---:|
+| Minimum connections per backend | 1 |
+| Maximum connections per backend | 5 |
+| Maximum backend replicas | 4 |
+| Maximum application connections | 20 |
+
+The connection limit will be reviewed against PostgreSQL capacity before deployment.
+
+### Subsequent activities
+
+- Configure Gunicorn.
+- Update Dockerfiles to use non-root users.
+- Implement Pod Disruption Budget.
+- Configure CNPG backups.
+- Clean up outdated Kubernetes manifests.
+- Perform final application and failure testing.
+
+---
+
+## 9. Today's Final Outcome
+
+Successfully completed four code review recommendations.
+
+The application is running successfully in Kubernetes.
+
+The backend now:
+- Uses readiness and liveness probes.
+- Loads non-sensitive database settings from a ConfigMap.
+- Loads the database password from a Kubernetes Secret.
+- Successfully connects to the CloudNativePG PostgreSQL cluster.
+
+**Today's overall status: 4 review items completed successfully.**
+
+**Next starting point:** Database connection pooling using `psycopg_pool`.
